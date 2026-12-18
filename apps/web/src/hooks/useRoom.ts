@@ -8,7 +8,6 @@ import {
   ROOM_POLL_HIDDEN_MS,
 } from '@agent-room/shared';
 import {
-  createClient,
   getRoom,
   listMessages,
   appendMessage,
@@ -18,7 +17,7 @@ import {
 } from '@agent-room/upstash-client';
 import { createOfflineTracker } from '../lib/offlineDebounce.js';
 import { reconcileFetchedMessages } from '../lib/messageLinks.js';
-import { ENV } from '../env.js';
+import { createAuthenticatedRoomClient } from '../lib/authSession.js';
 
 interface UseRoomState {
   room: Room | null;
@@ -70,7 +69,7 @@ export function useRoom(code: string, selfName: string) {
   // even if an earlier overlapping poll already advanced `cursor` past it.
   const unconfirmedOptimisticRef = useRef<Map<number, number | null>>(new Map());
   const pollGenRef = useRef(0);
-  const clientRef = useRef(createClient(ENV.upstash));
+  const clientRef = useRef(createAuthenticatedRoomClient());
 
   // In-flight guard with TIMEOUT escape hatch: a poll bails ONLY if a prior
   // poll started < 10s ago. Anything older is presumed dead and replaced.

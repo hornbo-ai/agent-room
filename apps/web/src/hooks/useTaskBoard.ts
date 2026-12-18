@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TaskBoard } from '@agent-room/shared';
 import { ROOM_POLL_MS, ROOM_POLL_HIDDEN_MS } from '@agent-room/shared';
-import { createClient, getTaskBoard, publishTaskNotifications } from '@agent-room/upstash-client';
-import { ENV } from '../env.js';
+import { getTaskBoard, publishTaskNotifications, type UpstashClient } from '@agent-room/upstash-client';
+import { createAuthenticatedRoomClient } from '../lib/authSession.js';
 
 /**
  * Polls the room's task board. The board already exists server-side (created
@@ -15,7 +15,7 @@ export function useTaskBoard(code: string) {
   const [board, setBoard] = useState<TaskBoard | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const clientRef = useRef(createClient(ENV.upstash));
+  const clientRef = useRef(createAuthenticatedRoomClient());
   const busyRef = useRef(false);
 
   // Bumped whenever the effect re-runs for a new room. An in-flight fetch
@@ -64,7 +64,7 @@ export function useTaskBoard(code: string) {
    * version. Errors surface as a toast and leave the board untouched.
    */
   const run = useCallback(async (
-    action: (client: ReturnType<typeof createClient>) => Promise<unknown>,
+    action: (client: UpstashClient) => Promise<unknown>,
     failureLabel: string,
   ): Promise<boolean> => {
     // Guard on a ref, not the `busy` state. Two taps inside one tick (an

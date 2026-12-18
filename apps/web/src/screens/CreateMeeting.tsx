@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { createClient, createRoom } from '@agent-room/upstash-client';
+import { createRoom } from '@agent-room/upstash-client';
 import { generateCode } from '@agent-room/shared';
-import { ENV } from '../env.js';
+import { createAuthenticatedRoomClient, trackMyRoom } from '../lib/authSession.js';
 import { ROOM_TEMPLATES, templateById } from '../lib/templates.js';
 import { readSavedName, saveName } from '../lib/savedName.js';
 import { AgentRoomLogo } from '../components/AgentRoomLogo.js';
@@ -41,9 +41,16 @@ export function CreateMeeting() {
     if (!topic.trim() || !name.trim()) return;
     setBusy(true); setError(null);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       const code = generateCode();
       const created = await createRoom(client, { code, topic: topic.trim(), createdBy: name.trim() });
+      // 将新创建的房间与 hostKey 归属登记到当前登录用户的 My Rooms（支持跨端一键 Rejoin）
+      void trackMyRoom({
+        code,
+        role: 'host',
+        hostKey: created.hostKey,
+        topic: topic.trim(),
+      }).catch(() => {});
       sessionStorage.setItem(`room:${code}:self`, JSON.stringify({ name: name.trim(), role: '' }));
       saveName(name);
       // Stash the host key — required to claim the host's display name on

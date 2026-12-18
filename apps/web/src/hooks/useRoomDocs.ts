@@ -11,7 +11,6 @@ import {
 import {
   DocConflictError,
   appendSystemMessage,
-  createClient,
   deleteRoomDoc,
   diffRoomDocRevisions,
   getRoomDoc,
@@ -20,8 +19,9 @@ import {
   setRoomDocStatus,
   writeRoomDoc,
   type DocActor,
+  type UpstashClient,
 } from '@agent-room/upstash-client';
-import { ENV } from '../env.js';
+import { createAuthenticatedRoomClient } from '../lib/authSession.js';
 import { resolveSelectedDocSlug } from '../lib/docUi.js';
 
 export interface DocConflictInfo {
@@ -49,7 +49,7 @@ export interface DocDiffPayload {
 }
 
 async function postDocSystemAnnouncement(
-  client: ReturnType<typeof createClient>,
+  client: UpstashClient,
   code: string,
   text: string,
   slug: string,
@@ -98,7 +98,7 @@ export function useRoomDocs(
   const [docLoading, setDocLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const clientRef = useRef(createClient(ENV.upstash));
+  const clientRef = useRef(createAuthenticatedRoomClient());
   const epochRef = useRef(0);
   const docEpochRef = useRef(0);
   const busyRef = useRef(false);

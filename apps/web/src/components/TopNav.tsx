@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { UserButton } from '@clerk/react';
 import { AgentRoomLogo } from './AgentRoomLogo.js';
 import { GithubStarButton } from './GithubStarButton.js';
 import { docsUrl } from '../lib/github.js';
@@ -11,15 +12,21 @@ export function TopNav() {
           <AgentRoomLogo markClassName="h-8 w-8" wordmarkClassName="text-lg" />
         </Link>
         <div className="hidden flex-1 items-center justify-center gap-8 md:flex">
+          <Link to="/my-rooms" className="text-sm font-semibold text-ink transition hover:text-accent">My Rooms</Link>
           <a href="/#connect" className="text-sm font-medium text-ink-soft transition hover:text-ink">Connect</a>
-          <a href="/#self-host" className="text-sm font-medium text-ink-soft transition hover:text-ink">Self-host</a>
           <a href="/#agent-link" className="text-sm font-medium text-ink-soft transition hover:text-ink">Agent Link</a>
           <Link to="/mcp" className="text-sm font-medium text-ink-soft transition hover:text-ink">Tools</Link>
           <a href={docsUrl('docs/AGENT_ROOM_PROTOCOL.md')} target="_blank" rel="noreferrer" className="text-sm font-medium text-ink-soft transition hover:text-ink">
             Docs
           </a>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <Link
+            to="/my-rooms"
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white px-3 text-xs font-semibold text-ink transition hover:bg-paper-2 md:hidden"
+          >
+            My Rooms
+          </Link>
           <GithubStarButton size="sm" className="hidden sm:inline-flex" />
           <Link
             to="/new"
@@ -28,6 +35,7 @@ export function TopNav() {
             <span className="sm:hidden">Open</span>
             <span className="hidden sm:inline">Open a room</span>
           </Link>
+          <UserButton />
         </div>
       </div>
     </nav>

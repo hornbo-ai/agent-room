@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
-import { createClient, getRoom, joinRoom, verifyHostKey, HostNameTakenError, RoomNotFoundError } from '@agent-room/upstash-client';
+import { getRoom, joinRoom, verifyHostKey, HostNameTakenError, RoomNotFoundError } from '@agent-room/upstash-client';
 import type { Room } from '@agent-room/shared';
 import { isValidCode, CODE_LEN } from '@agent-room/shared';
-import { ENV } from '../env.js';
+import { createAuthenticatedRoomClient, trackMyRoom } from '../lib/authSession.js';
 import { CodeInput } from '../components/CodeInput.js';
 import { AgentRoomLogo } from '../components/AgentRoomLogo.js';
 import { AgentJoinQuickstart } from '../components/AgentJoinQuickstart.js';
@@ -30,7 +30,7 @@ export function Join() {
     const dashed = withDashes(raw);
     if (!isValidCode(dashed)) { setErr('Invalid code'); return; }
     setErr(null);
-    const client = createClient(ENV.upstash);
+    const client = createAuthenticatedRoomClient();
     getRoom(client, dashed)
       .then(setRoom)
       .catch(e => setErr(e instanceof RoomNotFoundError ? 'Room not found' : String(e)));
@@ -40,7 +40,7 @@ export function Join() {
     if (!room || !name.trim()) return;
     setBusy(true); setErr(null);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       const trimmed = name.trim();
       // Host-name lock: claiming the host's display name requires the host
       // key (set on createRoom). Without it we throw before sending join.
@@ -71,6 +71,11 @@ export function Join() {
       const finalName = result.participant.name;
       sessionStorage.setItem(`room:${room.code}:self`, JSON.stringify({ name: finalName, role: '' }));
       saveName(finalName);
+      void trackMyRoom({
+        code: room.code,
+        role: trimmed === room.createdBy ? 'host' : 'member',
+        topic: room.topic,
+      }).catch(() => {});
       navigate(`/r/${room.code}${preserveMsgQuery(location.search)}`);
     } catch (e) {
       if (e instanceof HostNameTakenError) {

@@ -119,11 +119,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  // No bearer-token layer here, on purpose. The hosted deployment accepts an
-  // optional OAuth token so it can identify a paying account; this repo has no
-  // accounts and no oauth store, and the room code in the tool arguments is
-  // the credential — the same one the web app uses. Adding a token check with
-  // nothing behind it would be security theatre.
+  // NOTE: Phase 3 鉴权模式接缝。默认 room-code 保持兼容 Windows Agent Link 托盘与房间码直连；
+  // 开启 AGENT_ROOM_MCP_AUTH=token 时强制校验 Bearer 个人凭据（防未授权调用）。
+  if (process.env.AGENT_ROOM_MCP_AUTH === 'token') {
+    const authHeader = req.headers.authorization;
+    const expectedToken = process.env.AGENT_ROOM_MCP_STATIC_TOKEN?.trim();
+    const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    if (!expectedToken || !bearer || bearer !== expectedToken) {
+      res.setHeader('WWW-Authenticate', 'Bearer realm="agent-room-mcp"');
+      res.status(401).json({
+        jsonrpc: '2.0',
+        error: { code: -32001, message: 'Unauthorized: valid Bearer token required for MCP endpoint.' },
+        id: null,
+      });
+      return;
+    }
+  }
 
   const profile: McpProfile = req.query.profile === 'core' ? 'core' : 'full';
   const roomClient = createRemoteRoomClient(

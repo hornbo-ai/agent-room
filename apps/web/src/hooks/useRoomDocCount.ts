@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ROOM_POLL_HIDDEN_MS, ROOM_POLL_MS } from '@agent-room/shared';
-import { createClient } from '@agent-room/upstash-client';
-import { ENV } from '../env.js';
+import { createAuthenticatedRoomClient } from '../lib/authSession.js';
 
 /**
  * Lightweight badge counter for the Docs tab. Polls only a single integer
@@ -11,7 +10,7 @@ import { ENV } from '../env.js';
  */
 export function useRoomDocCount(code: string, paused: boolean) {
   const [count, setCount] = useState(0);
-  const clientRef = useRef(createClient(ENV.upstash));
+  const clientRef = useRef(createAuthenticatedRoomClient());
   const epochRef = useRef(0);
 
   const poll = useCallback(async () => {

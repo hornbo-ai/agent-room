@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { artifactLabel, extractArtifacts, normalizeEscapedWhitespace, type ArtifactKind, type Message, type RoomArtifact, type RoomReport } from '@agent-room/shared';
-import { createClient, createRoomReport, getRoom, getRoomReport, listMessages } from '@agent-room/upstash-client';
-import { ENV } from '../env.js';
+import { createRoomReport, getRoom, getRoomReport, listMessages } from '@agent-room/upstash-client';
+import { createAuthenticatedRoomClient } from '../lib/authSession.js';
 
 export function Report() {
   const { code = '' } = useParams();
@@ -12,7 +12,7 @@ export function Report() {
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    const client = createClient(ENV.upstash);
+    const client = createAuthenticatedRoomClient();
     getRoomReport(client, code)
       .then(found => {
         setReport(found);
@@ -25,7 +25,7 @@ export function Report() {
     setRefreshing(true);
     setError(null);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       const room = await getRoom(client, code);
       const messages = await listMessages(client, code, 0);
       const next = await createRoomReport(client, room, messages);

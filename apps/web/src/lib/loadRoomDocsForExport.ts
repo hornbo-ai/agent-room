@@ -1,5 +1,5 @@
-import { createClient, getRoomDoc, listRoomDocs } from '@agent-room/upstash-client';
-import { ENV } from '../env.js';
+import { getRoomDoc, listRoomDocs } from '@agent-room/upstash-client';
+import { createAuthenticatedRoomClient } from './authSession.js';
 import {
   fetchDocSummariesForExport,
   fetchDocsForExport,
@@ -13,7 +13,7 @@ import {
  * avoiding any background polling.
  */
 export async function loadRoomDocsForExport(code: string): Promise<ExportDocsFetchResult> {
-  const client = createClient(ENV.upstash);
+  const client = createAuthenticatedRoomClient();
   return await fetchDocsForExport(
     () => listRoomDocs(client, code, { includeArchived: true }),
     slug => getRoomDoc(client, code, slug),
@@ -21,7 +21,7 @@ export async function loadRoomDocsForExport(code: string): Promise<ExportDocsFet
 }
 
 export async function loadRoomDocSummariesForExport(code: string): Promise<ExportDocSummariesFetchResult> {
-  const client = createClient(ENV.upstash);
+  const client = createAuthenticatedRoomClient();
   return await fetchDocSummariesForExport(
     () => listRoomDocs(client, code, { includeArchived: true }),
   );

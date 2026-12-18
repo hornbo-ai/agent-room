@@ -7,6 +7,7 @@ import { Lobby } from './screens/Lobby.js';
 import { Room } from './screens/Room.js';
 import { Report } from './screens/Report.js';
 import { Join } from './screens/Join.js';
+import { MyRooms } from './screens/MyRooms.js';
 import { ToastHost } from './components/Toast.js';
 import { Analytics } from './components/Analytics.js';
 
@@ -36,6 +37,7 @@ export const router = createBrowserRouter([
   // Landing = the open-source MCP tools page; the old create/join home
   // stays reachable at /home ("Open a room" in the nav goes to /new).
   { path: '/', element: <Layout><Home /></Layout> },
+  { path: '/my-rooms', element: <Layout><MyRooms /></Layout> },
   { path: '/mcp', element: <Layout><McpTools /></Layout> },
   { path: '/tools', element: <Layout><McpTools /></Layout> },
   { path: '/new', element: <Layout><CreateMeeting /></Layout> },

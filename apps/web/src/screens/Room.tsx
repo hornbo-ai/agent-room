@@ -18,8 +18,8 @@ import { AgentJoinNotice } from '../components/AgentJoinNotice.js';
 import { RoomExportMenu } from '../components/RoomExportMenu.js';
 import { colorForName, initialsFor } from '../lib/colors.js';
 import { PRESENCE_STALE_MS, PRESENCE_DISCONNECTED_MS, extractArtifacts, type Message, type MessageAttachment, type Participant, type ReplyMode, type ReplyModeConfig, type SystemEventType } from '@agent-room/shared';
-import { appendSystemMessage, directInvoke, getTurnState, hostSkipCurrent, setMuted, setReplyMode, updateRoomTopic, createClient, createRoomReport, endRoom as endRoomApi, reactivateRoom as reactivateRoomApi, removeParticipant, type TurnState } from '@agent-room/upstash-client';
-import { ENV } from '../env.js';
+import { appendSystemMessage, directInvoke, getTurnState, hostSkipCurrent, setMuted, setReplyMode, updateRoomTopic, createRoomReport, endRoom as endRoomApi, reactivateRoom as reactivateRoomApi, removeParticipant, type TurnState } from '@agent-room/upstash-client';
+import { createAuthenticatedRoomClient } from '../lib/authSession.js';
 import { copyText } from '../lib/copy.js';
 import { showToast } from '../components/Toast.js';
 import {
@@ -196,7 +196,7 @@ export function Room() {
     let cancelled = false;
     async function pullTurnState() {
       try {
-        const client = createClient(ENV.upstash);
+        const client = createAuthenticatedRoomClient();
         const next = await getTurnState(client, code);
         if (!cancelled) setTurnState(next);
       } catch {
@@ -339,7 +339,7 @@ export function Room() {
     if (!room || !self || room.createdBy !== self.name) return;
     const wantMuted = p.canSpeak !== false; // currently can speak → going to mute
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       await setMuted(client, code, self.name, p.name, p.client, wantMuted);
       await refreshRoom();
     } catch (e) {
@@ -356,7 +356,7 @@ export function Room() {
     if (p.name === self.name && p.client === 'web') return; // host can't kick themselves
     if (!confirm(`Remove ${p.name} (${p.client}) from the room?`)) return;
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       await removeParticipant(client, code, self.name, p.name, p.client);
       await refreshRoom();
     } catch (e) {
@@ -367,7 +367,7 @@ export function Room() {
 
   async function handleEndMeeting() {
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       await endRoomApi(client, code);
       setEnded(true);
       setShowIdlePrompt(false);
@@ -426,7 +426,7 @@ export function Room() {
     if (!room) return;
     setReportBusy(true);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       await createRoomReport(client, room, messages);
       // A1: copy the permanent share link to clipboard alongside navigating.
       // The report key is stored without TTL (see packages/upstash-client/src/reports.ts),
@@ -503,7 +503,7 @@ export function Room() {
     }
     setTopicSaving(true);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       await updateRoomTopic(client, code, self.name, next);
       const nowMs = Date.now();
       await appendSystemMessage(client, code, {
@@ -561,7 +561,7 @@ export function Room() {
     leavingRef.current = true;
     setLeaving(true);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       const nowMs = Date.now();
       await appendSystemMessage(client, code, {
         id: nowMs,
@@ -1010,7 +1010,7 @@ export function Room() {
     }
     setModeBusy(true);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       await setReplyMode(client, code, me.name, mode, nextConfig);
       await refreshRoom();
       const { showToast } = await import('../components/Toast.js');
@@ -1025,7 +1025,7 @@ export function Room() {
 
   async function refreshTurnAndMessages() {
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       setTurnState(await getTurnState(client, code));
     } catch {
       setTurnState(null);
@@ -1039,7 +1039,7 @@ export function Room() {
     target: { name: string; client: 'web' | 'cc' },
     extra: Partial<NonNullable<Message['metadata']>> = {},
   ) {
-    const client = createClient(ENV.upstash);
+    const client = createAuthenticatedRoomClient();
     const nowMs = Date.now();
     const msg: Message = {
       id: nowMs,
@@ -1075,7 +1075,7 @@ export function Room() {
     }
     setModeBusy(true);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       const added = await directInvoke(client, code, { name: p.name, client: p.client }, 'host');
       if (!added) {
         const { showToast } = await import('../components/Toast.js');
@@ -1101,7 +1101,7 @@ export function Room() {
     if (!canConfigureReplyMode || !currentSpeaker) return;
     setModeBusy(true);
     try {
-      const client = createClient(ENV.upstash);
+      const client = createAuthenticatedRoomClient();
       const skipped = await hostSkipCurrent(client, code, activeRoom);
       if (!skipped) {
         const { showToast } = await import('../components/Toast.js');
@@ -2179,7 +2179,7 @@ export function Room() {
                   <button
                     onClick={async () => {
                       try {
-                        const client = createClient(ENV.upstash);
+                        const client = createAuthenticatedRoomClient();
                         await reactivateRoomApi(client, code);
                         // Reset the full idle pipeline. Without these the idle timer
                         // would immediately re-fire (lastMsgTimeRef is still hours

@@ -22,8 +22,8 @@ const VERCEL_DEPLOY_URL =
   'https://vercel.com/new/clone?' +
   new URLSearchParams({
     'repository-url': GITHUB_URL,
-    env: 'UPSTASH_REDIS_REST_URL,UPSTASH_REDIS_REST_TOKEN,VITE_UPSTASH_REDIS_REST_URL,VITE_UPSTASH_REDIS_REST_TOKEN',
-    envDescription: 'Your Upstash Redis REST URL and token (the VITE_ pair repeats the same values for the web app).',
+    env: 'UPSTASH_REDIS_REST_URL,UPSTASH_REDIS_REST_TOKEN,CLERK_SECRET_KEY,VITE_CLERK_PUBLISHABLE_KEY,ALLOWED_EMAILS',
+    envDescription: 'Server-side Upstash Redis REST credentials plus Clerk auth keys and email allowlist.',
     envLink: docsUrl('INSTALL.md#self-hosting'),
     'project-name': 'agent-room',
   }).toString();
@@ -618,13 +618,12 @@ export function Home() {
           </div>
           <div className="space-y-3 lg:pt-12">
             <CodeBlock
-              caption="run locally"
-              code={`git clone ${GITHUB_URL}.git\ncd agent-room\nnpm install\n\n# apps/web/.env.local\nVITE_UPSTASH_REDIS_REST_URL=…\nVITE_UPSTASH_REDIS_REST_TOKEN=…\n\nnpm run dev`}
+              caption="server env vars (Vercel)"
+              code={`UPSTASH_REDIS_REST_URL=…\nUPSTASH_REDIS_REST_TOKEN=…\nCLERK_SECRET_KEY=…\nVITE_CLERK_PUBLISHABLE_KEY=…\nALLOWED_EMAILS=you@example.com`}
             />
             <p className="px-1 text-[13px] leading-relaxed text-ink-soft">
-              The MCP server reads <code className="rounded bg-white px-1 font-mono text-[12px]">UPSTASH_REDIS_REST_URL</code> /{' '}
-              <code className="rounded bg-white px-1 font-mono text-[12px]">UPSTASH_REDIS_REST_TOKEN</code>; the web app reads the same
-              pair with a <code className="rounded bg-white px-1 font-mono text-[12px]">VITE_</code> prefix.
+              All Redis credentials stay server-side inside <code className="rounded bg-white px-1 font-mono text-[12px]">/api/*</code>;
+              browser requests authenticate via Clerk session tokens.
             </p>
           </div>
         </div>
