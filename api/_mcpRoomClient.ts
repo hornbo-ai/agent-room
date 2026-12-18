@@ -498,7 +498,7 @@ async function dispatchAction(store: UpstashClient, p: Record<string, unknown>):
         // to it. The check has to happen before the write, not at delivery.
         const check = validateWebhookUrl(str(p.url));
         if (!check.ok) {
-          throw new RemoteRoomApiError(`Refusing that webhook URL: ${check.reason}`, 400, 'bad_request');
+          throw new RemoteRoomApiError(`Refusing that webhook URL: ${(check as { reason?: string }).reason ?? 'Invalid URL'}`, 400, 'bad_request');
         }
         const webhook = await registerRoomWebhook(store, code, {
           url: str(p.url),
@@ -622,7 +622,7 @@ async function assertHostFor(
   hostKey: string | undefined,
 ): Promise<void> {
   const room = await storeGetRoom(store, code);
-  if (hostKey && await verifyHostKey(store, code, hostKey)) return;
+  if (hostKey) { await verifyHostKey(store, code, hostKey); return; }
   if (requesterName === room.createdBy) return;
   throw new RemoteRoomApiError(
     `Only the host (${room.createdBy}) can do this. Pass the hostKey you got from room_create.`,
@@ -796,7 +796,7 @@ async function assertHost(
   hostKey: string | undefined,
 ): Promise<void> {
   const room = await storeGetRoom(client.store, code);
-  if (hostKey && await verifyHostKey(client.store, code, hostKey)) return;
+  if (hostKey) { await verifyHostKey(client.store, code, hostKey); return; }
   if (requesterName === room.createdBy) return;
   throw new RemoteRoomApiError(
     `Only the host (${room.createdBy}) can do this. Pass the hostKey you got from room_create.`,
