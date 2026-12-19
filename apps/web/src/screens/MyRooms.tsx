@@ -30,6 +30,7 @@ function formatRelativeTime(timestampMs: number | undefined): string {
 export function MyRooms() {
   const navigate = useNavigate();
   const [rooms, setRooms] = useState<MyRoomSummary[]>([]);
+  const [persistenceMode, setPersistenceMode] = useState<'postgres' | 'redis'>('redis');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<FilterTab>('all');
@@ -42,6 +43,9 @@ export function MyRooms() {
     try {
       const data = await fetchMyRooms();
       setRooms(data.rooms);
+      if (data.persistenceMode) {
+        setPersistenceMode(data.persistenceMode);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载房间列表失败');
     } finally {
@@ -101,23 +105,47 @@ export function MyRooms() {
   const profile = getCurrentUserProfile();
 
   return (
-    <div className="min-h-screen bg-surface-soft">
+    <div className="min-h-screen bg-surface-soft hw-daylight-glow">
       <TopNav />
       <main className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-ink">My Rooms</h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-ink">My Rooms</h1>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  persistenceMode === 'postgres'
+                    ? 'bg-[#EAF5F0] text-[#2D7D5F]'
+                    : 'bg-accent-tint text-accent-deep'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    persistenceMode === 'postgres' ? 'bg-[#2D7D5F]' : 'bg-accent'
+                  }`}
+                />
+                {persistenceMode === 'postgres' ? 'Neon Postgres 永久归档已开启' : 'Upstash Redis 24h 热存储'}
+              </span>
+            </div>
             <p className="mt-1 text-xs text-ink-soft">
               {profile?.email ? `当前账号：${profile.email} · ` : ''}
-              展示你创建或加入过的私有会议室（Redis 免费层房间默认保留 24 小时）。
+              {persistenceMode === 'postgres'
+                ? '会议室记录已自动双写至 Neon Postgres，超过 24 小时后再次打开将自动无感恢复。'
+                : '展示你创建或加入过的私有会议室；在 Vercel 挂载 Neon Postgres 后即可自动启用永久归档。'}
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              to="/tokens"
+              className="inline-flex h-9 items-center rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-softer"
+            >
+              MCP Tokens
+            </Link>
             <button
               type="button"
               onClick={() => void loadRooms()}
               disabled={loading}
-              className="inline-flex h-9 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-ink transition hover:bg-surface-softer disabled:opacity-50"
+              className="inline-flex h-9 items-center rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface-softer disabled:opacity-50"
             >
               {loading ? '刷新中…' : '刷新'}
             </button>
@@ -196,22 +224,24 @@ export function MyRooms() {
             {filteredRooms.map(room => (
               <div
                 key={room.code}
-                className="flex flex-col gap-4 rounded-xl border border-border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+                className={`flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-card sm:flex-row sm:items-center sm:justify-between ${
+                  room.status === 'live' || room.durable ? 'hw-evidence-rail' : ''
+                }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                         room.status === 'live'
-                          ? 'bg-emerald-50 text-emerald-700'
+                          ? 'bg-[#EAF5F0] text-[#2D7D5F]'
                           : room.status === 'ended'
-                            ? 'bg-slate-100 text-slate-600'
-                            : 'bg-amber-50 text-amber-700'
+                            ? 'bg-surface-softer text-ink-muted'
+                            : 'bg-accent-tint text-accent-deep'
                       }`}
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          room.status === 'live' ? 'bg-emerald-500' : 'bg-slate-400'
+                          room.status === 'live' ? 'bg-[#2D7D5F]' : 'bg-ink-faint'
                         }`}
                       />
                       {room.status === 'live' ? 'Live' : room.status === 'ended' ? '已结束' : '已过期'}
@@ -220,6 +250,11 @@ export function MyRooms() {
                     <span className="rounded bg-surface-softer px-1.5 py-0.5 text-[10px] font-medium text-ink-soft">
                       {room.role === 'host' ? '主持人' : '成员'}
                     </span>
+                    {room.durable && (
+                      <span className="rounded bg-[#EAF5F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#2D7D5F]">
+                        永久归档
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1.5 truncate text-sm font-semibold text-ink">{room.topic}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-ink-soft">

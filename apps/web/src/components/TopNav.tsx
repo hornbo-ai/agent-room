@@ -13,6 +13,7 @@ export function TopNav() {
         </Link>
         <div className="hidden flex-1 items-center justify-center gap-8 md:flex">
           <Link to="/my-rooms" className="text-sm font-semibold text-ink transition hover:text-accent">My Rooms</Link>
+          <Link to="/tokens" className="text-sm font-medium text-ink-soft transition hover:text-accent">MCP Tokens</Link>
           <a href="/#connect" className="text-sm font-medium text-ink-soft transition hover:text-ink">Connect</a>
           <a href="/#agent-link" className="text-sm font-medium text-ink-soft transition hover:text-ink">Agent Link</a>
           <Link to="/mcp" className="text-sm font-medium text-ink-soft transition hover:text-ink">Tools</Link>
@@ -26,6 +27,12 @@ export function TopNav() {
             className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white px-3 text-xs font-semibold text-ink transition hover:bg-paper-2 md:hidden"
           >
             My Rooms
+          </Link>
+          <Link
+            to="/tokens"
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white px-3 text-xs font-semibold text-ink transition hover:bg-paper-2 md:hidden"
+          >
+            Tokens
           </Link>
           <GithubStarButton size="sm" className="hidden sm:inline-flex" />
           <Link

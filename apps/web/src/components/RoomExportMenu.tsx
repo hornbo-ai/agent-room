@@ -13,7 +13,7 @@ interface Props {
 
 export function RoomExportMenu({ room, messages, tasks, firstSeq = 1, reportBusy, onExportReport }: Props) {
   const [open, setOpen] = useState(false);
-  const [exportBusy, setExportBusy] = useState<'zip' | 'md' | 'json' | null>(null);
+  const [exportBusy, setExportBusy] = useState<'zip' | 'md' | 'json' | 'evidence' | null>(null);
   const busyRef = useRef(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -127,6 +127,41 @@ export function RoomExportMenu({ room, messages, tasks, firstSeq = 1, reportBusy
     }
   }
 
+  /**
+   * 导出符合 Helioward Evidence Bundle v1 契约的可审计证据包（含独立验收率与 SHA-256 完整性校验）
+   */
+  async function downloadEvidenceBundle() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setExportBusy('evidence');
+    try {
+      const [{ buildEvidenceFilename, buildHeliowardEvidenceBundle }, { triggerFileDownload }] = await Promise.all([
+        import('../lib/evidenceBundle.js'),
+        import('../lib/roomExport.js'),
+      ]);
+      const now = new Date();
+      const bundle = await buildHeliowardEvidenceBundle({
+        room,
+        messages,
+        tasks,
+        firstSeq,
+        exportedAt: now,
+      });
+      const json = JSON.stringify(bundle, null, 2);
+      triggerFileDownload(
+        new Blob([json], { type: 'application/json;charset=utf-8' }),
+        buildEvidenceFilename(room.code, now),
+      );
+      showToast(`已导出 Helioward 证据包 (SHA-256: ${bundle.integrity.payloadSha256.slice(0, 12)}…)`);
+      setOpen(false);
+    } catch {
+      showToast('证据包导出失败，请稍后重试');
+    } finally {
+      busyRef.current = false;
+      setExportBusy(null);
+    }
+  }
+
   return (
     <div ref={menuRef} className="relative">
       <button
@@ -179,6 +214,18 @@ export function RoomExportMenu({ room, messages, tasks, firstSeq = 1, reportBusy
               {exportBusy === 'json' ? 'Preparing JSON…' : 'Download JSON (.json)'}
             </span>
             <span className="text-[10px] text-ink-soft">Structured backup (auth hashes stripped)</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={exportBusy !== null}
+            onClick={() => { void downloadEvidenceBundle(); }}
+            className="mt-1 flex w-full flex-col items-start rounded-lg border border-accent-tint-border bg-accent-tint/60 px-2.5 py-2 text-left hover:bg-accent-tint disabled:opacity-60 transition"
+          >
+            <span className="font-semibold text-accent-deep">
+              {exportBusy === 'evidence' ? '正在生成 SHA-256 证据包…' : 'Export Helioward Evidence (.json)'}
+            </span>
+            <span className="text-[10px] text-ink-muted">含独立验收率审计与 SHA-256 完整性摘要</span>
           </button>
           <div className="px-2.5 py-1 text-[10px] text-ink-faint">
             Exports include the room code — share with care while active.

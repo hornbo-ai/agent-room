@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseAllowedEmails } from './_auth.js';
+import { generateRawMcpToken, hashMcpToken } from './_tokens.js';
 import { validateRoomCommand } from './rooms.js';
 
 describe('server auth & room BFF security guards', () => {
@@ -19,10 +20,12 @@ describe('server auth & room BFF security guards', () => {
     ).toBe('EVAL');
   });
 
-  it('blocks dangerous Redis commands and user:* private keys', () => {
+  it('blocks dangerous Redis commands and private user / MCP token keys', () => {
     expect(() => validateRoomCommand(['FLUSHALL', 'room:ABC-DEF-GHJ'])).toThrow(/not permitted/);
     expect(() => validateRoomCommand(['KEYS', 'room:*'])).toThrow(/not permitted/);
     expect(() => validateRoomCommand(['HGETALL', 'user:user_123:rooms'])).toThrow(/outside allowed room namespace/);
+    expect(() => validateRoomCommand(['HGETALL', 'user-mcp-tokens:user_123'])).toThrow(/outside allowed room namespace/);
+    expect(() => validateRoomCommand(['GET', 'mcp-token-hash:deadbeef'])).toThrow(/outside allowed room namespace/);
     expect(() => validateRoomCommand(['DEL', 'room:ABC-DEF-GHJ', 'user:user_123:rooms'])).toThrow(/outside allowed room namespace/);
     expect(() =>
       validateRoomCommand(['EVAL', 'return redis.call("FLUSHALL")', 1, 'room:ABC-DEF-GHJ']),
@@ -30,5 +33,14 @@ describe('server auth & room BFF security guards', () => {
     expect(() =>
       validateRoomCommand(['EVAL', 'return redis.call("GET", KEYS[1])', 1, 'user:victim:rooms']),
     ).toThrow(/outside allowed room namespace/);
+  });
+
+  it('generates prefixed personal MCP tokens and deterministic SHA-256 hashes', () => {
+    const generated = generateRawMcpToken();
+    expect(generated.rawToken).toMatch(/^hw_mcp_[0-9a-f]{48}$/);
+    expect(generated.tokenPrefix).toBe(`${generated.rawToken.slice(0, 15)}…`);
+    expect(generated.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashMcpToken(generated.rawToken)).toBe(generated.tokenHash);
+    expect(hashMcpToken(`${generated.rawToken}x`)).not.toBe(generated.tokenHash);
   });
 });

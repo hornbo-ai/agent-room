@@ -8,6 +8,7 @@ import { Room } from './screens/Room.js';
 import { Report } from './screens/Report.js';
 import { Join } from './screens/Join.js';
 import { MyRooms } from './screens/MyRooms.js';
+import { Tokens } from './screens/Tokens.js';
 import { ToastHost } from './components/Toast.js';
 import { Analytics } from './components/Analytics.js';
 
@@ -38,6 +39,7 @@ export const router = createBrowserRouter([
   // stays reachable at /home ("Open a room" in the nav goes to /new).
   { path: '/', element: <Layout><Home /></Layout> },
   { path: '/my-rooms', element: <Layout><MyRooms /></Layout> },
+  { path: '/tokens', element: <Layout><Tokens /></Layout> },
   { path: '/mcp', element: <Layout><McpTools /></Layout> },
   { path: '/tools', element: <Layout><McpTools /></Layout> },
   { path: '/new', element: <Layout><CreateMeeting /></Layout> },

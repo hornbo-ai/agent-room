@@ -1,18 +1,21 @@
 import { createClient, type UpstashClient } from '@agent-room/upstash-client';
+import { getDurableRoomSnapshot, isPostgresConfigured } from './_db.js';
 
 /**
- * Phase 3 持久化模式开关（默认 redis，后续可平滑切换 postgres）
+ * 持久化运行模式：配置 DATABASE_URL / POSTGRES_URL 后自动启用 postgres 永久冷热分层模式
  */
 export type PersistenceMode = 'redis' | 'postgres';
+
+const HYDRATED_REDIS_TTL_SECONDS = 24 * 60 * 60;
 
 let cachedClient: UpstashClient | null = null;
 let cachedEnvKey = '';
 
 /**
- * 读取当前持久化模式，为 Phase 3 接入 PostgresRoomPersistence 预留接缝
+ * 读取当前实际生效的持久化模式
  */
 export function getPersistenceMode(): PersistenceMode {
-  return process.env.AGENT_ROOM_PERSISTENCE === 'postgres' ? 'postgres' : 'redis';
+  return isPostgresConfigured() ? 'postgres' : 'redis';
 }
 
 /**
@@ -30,4 +33,38 @@ export function getServerUpstashClient(): UpstashClient {
     cachedEnvKey = envKey;
   }
   return cachedClient;
+}
+
+/**
+ * 当 Redis 热数据因 24 小时 TTL 过期未命中时，自动从 Neon Postgres 永久快照回源并回填至 Redis
+ */
+export async function hydrateRoomFromPostgres(
+  store: UpstashClient,
+  code: string,
+): Promise<{ roomRaw: string; reportRaw: string | null } | null> {
+  if (!isPostgresConfigured()) return null;
+  const snapshot = await getDurableRoomSnapshot(code);
+  if (!snapshot) return null;
+
+  const roomRaw = JSON.stringify(snapshot.room);
+  const reportRaw = snapshot.report ? JSON.stringify(snapshot.report) : null;
+
+  const cmds: (string | number)[][] = [
+    ['SET', `room:${code}`, roomRaw, 'EX', HYDRATED_REDIS_TTL_SECONDS],
+    ['SET', `room-msg-count:${code}`, String(snapshot.messages.length), 'EX', HYDRATED_REDIS_TTL_SECONDS],
+  ];
+  if (snapshot.messages.length > 0) {
+    cmds.push(['DEL', `room-msgs:${code}`]);
+    cmds.push(['RPUSH', `room-msgs:${code}`, ...snapshot.messages.map(m => JSON.stringify(m))]);
+    cmds.push(['EXPIRE', `room-msgs:${code}`, HYDRATED_REDIS_TTL_SECONDS]);
+  }
+  if (snapshot.board) {
+    cmds.push(['SET', `task-board:${code}`, JSON.stringify(snapshot.board), 'EX', HYDRATED_REDIS_TTL_SECONDS]);
+  }
+  if (reportRaw) {
+    cmds.push(['SET', `room-report:${code}`, reportRaw, 'EX', HYDRATED_REDIS_TTL_SECONDS]);
+  }
+
+  await store.pipeline(cmds);
+  return { roomRaw, reportRaw };
 }

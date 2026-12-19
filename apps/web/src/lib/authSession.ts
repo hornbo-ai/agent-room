@@ -15,10 +15,21 @@ export interface MyRoomSummary {
   participantCount: number;
   agentCount: number;
   hasReport: boolean;
+  durable?: boolean;
   addedAt: number;
   createdAt?: number;
   endedAt?: number;
   hostKey?: string;
+}
+
+export interface McpTokenSummary {
+  id: string;
+  label: string;
+  tokenPrefix: string;
+  scope: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
 }
 
 type TokenProvider = () => Promise<string | null>;
@@ -136,10 +147,18 @@ export function createAuthenticatedRoomClient(): UpstashClient {
 }
 
 /**
- * 拉取当前登录用户的 My Rooms 列表（同时承担服务端白名单准入校验）
+ * 拉取当前登录用户的 My Rooms 列表（同时承担服务端白名单准入校验与持久化状态返回）
  */
-export async function fetchMyRooms(): Promise<{ user: CurrentUserProfile; rooms: MyRoomSummary[] }> {
-  return authedJsonFetch<{ user: CurrentUserProfile; rooms: MyRoomSummary[] }>('/api/my-rooms', {
+export async function fetchMyRooms(): Promise<{
+  user: CurrentUserProfile;
+  persistenceMode?: 'postgres' | 'redis';
+  rooms: MyRoomSummary[];
+}> {
+  return authedJsonFetch<{
+    user: CurrentUserProfile;
+    persistenceMode?: 'postgres' | 'redis';
+    rooms: MyRoomSummary[];
+  }>('/api/my-rooms', {
     method: 'GET',
   });
 }
@@ -166,4 +185,38 @@ export async function removeMyRoom(code: string): Promise<void> {
   await authedJsonFetch<{ ok: boolean }>(`/api/my-rooms?code=${encodeURIComponent(code)}`, {
     method: 'DELETE',
   });
+}
+
+/**
+ * Phase 3B：查询当前用户的个人 MCP Token 列表与运行状态
+ */
+export async function fetchMcpTokens(): Promise<{
+  user: CurrentUserProfile;
+  mcpAuthMode: 'token' | 'room-code';
+  persistenceMode: 'postgres' | 'redis';
+  tokens: McpTokenSummary[];
+}> {
+  return authedJsonFetch('/api/tokens', { method: 'GET' });
+}
+
+/**
+ * Phase 3B：签发新的个人 MCP Token（明文仅此次返回）
+ */
+export async function createMcpToken(label: string): Promise<{
+  rawToken: string;
+  token: McpTokenSummary;
+  mcpAuthMode: 'token' | 'room-code';
+  persistenceMode: 'postgres' | 'redis';
+}> {
+  return authedJsonFetch('/api/tokens', {
+    method: 'POST',
+    body: JSON.stringify({ label }),
+  });
+}
+
+/**
+ * Phase 3B：吊销个人 MCP Token
+ */
+export async function revokeMcpToken(id: string): Promise<void> {
+  await authedJsonFetch(`/api/tokens?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

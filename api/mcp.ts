@@ -5,6 +5,10 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createRemoteRoomClient } from './_mcpRoomClient.js';
 import { callTool, listTools, SERVER_INSTRUCTIONS, type McpProfile } from './_mcpTools.js';
 import { detectHarness } from './_mcpHarness.js';
+import { getRoom, getRoomReport, getTaskBoard, listMessages } from '@agent-room/upstash-client';
+import { isPostgresConfigured, upsertRoomSnapshot } from './_db.js';
+import { getServerUpstashClient } from './_store.js';
+import { verifyPersonalMcpToken, type VerifiedMcpPrincipal } from './_tokens.js';
 
 // Hosted MCP endpoint (Streamable HTTP) — the zero-install way to connect an
 // agent to Agent Room:
@@ -119,23 +123,47 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  // NOTE: Phase 3 鉴权模式接缝。默认 room-code 保持兼容 Windows Agent Link 托盘与房间码直连；
-  // 开启 AGENT_ROOM_MCP_AUTH=token 时强制校验 Bearer 个人凭据（防未授权调用）。
-  if (process.env.AGENT_ROOM_MCP_AUTH === 'token') {
-    const authHeader = req.headers.authorization;
-    const expectedToken = process.env.AGENT_ROOM_MCP_STATIC_TOKEN?.trim();
-    const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : '';
-    if (!expectedToken || !bearer || bearer !== expectedToken) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="agent-room-mcp"');
+  // NOTE: Phase 3B 个人 MCP Token 强鉴权与实名审计：
+  // - AGENT_ROOM_MCP_AUTH=token 时强制校验有效个人 Token（hw_mcp_...）或静态兜底 Token；
+  // - 默认 room-code 模式下兼容现有 Windows Agent Link 托盘，但一旦携带 Bearer hw_mcp_... 仍会严格验签防伪造。
+  const authHeader = req.headers.authorization;
+  const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const requireToken = process.env.AGENT_ROOM_MCP_AUTH === 'token';
+  const staticToken = process.env.AGENT_ROOM_MCP_STATIC_TOKEN?.trim();
+
+  let verifiedPrincipal: VerifiedMcpPrincipal | null = null;
+  if (bearer) {
+    if (staticToken && bearer === staticToken) {
+      verifiedPrincipal = {
+        tokenId: 'static',
+        userId: 'static-admin',
+        userEmail: '',
+        userName: 'Static Token',
+        label: 'Static Admin Token',
+        scope: 'full',
+      };
+    } else {
+      verifiedPrincipal = await verifyPersonalMcpToken(bearer);
+    }
+    if (!verifiedPrincipal && (requireToken || bearer.startsWith('hw_mcp_'))) {
+      res.setHeader('WWW-Authenticate', 'Bearer realm="helioward-room-mcp"');
       res.status(401).json({
         jsonrpc: '2.0',
-        error: { code: -32001, message: 'Unauthorized: valid Bearer token required for MCP endpoint.' },
+        error: { code: -32001, message: 'Unauthorized: invalid or revoked personal MCP token. Mint a token at /tokens.' },
         id: null,
       });
       return;
     }
+  } else if (requireToken) {
+    res.setHeader('WWW-Authenticate', 'Bearer realm="helioward-room-mcp"');
+    res.status(401).json({
+      jsonrpc: '2.0',
+      error: { code: -32001, message: 'Unauthorized: Bearer personal MCP token required. Mint one at /tokens.' },
+      id: null,
+    });
+    return;
   }
 
   const profile: McpProfile = req.query.profile === 'core' ? 'core' : 'full';
@@ -158,8 +186,51 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(profile, harnessFor()) }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: args } = request.params;
-    return callTool(roomClient, profile, name, (args ?? {}) as Record<string, unknown>, harnessFor());
+    const { name, arguments: rawArgs } = request.params;
+    const args = { ...((rawArgs ?? {}) as Record<string, unknown>) };
+
+    // 实名审计：若本次调用已通过个人 MCP Token 验签，在 room_join 时把已认证身份追加到角色说明中便于溯源
+    if (verifiedPrincipal && name === 'room_join') {
+      const baseRole = typeof args.role === 'string' ? args.role.trim() : '';
+      const badge = `[verified:${verifiedPrincipal.userName}]`;
+      if (!baseRole.includes('[verified:')) {
+        args.role = baseRole ? `${baseRole} ${badge}` : badge;
+      }
+    }
+
+    const result = await callTool(roomClient, profile, name, args, harnessFor());
+
+    // Phase 3A：将 MCP 侧产生的房间/消息/任务/纪要变更同步快照至 Neon Postgres，避免 24h 后丢失 Agent 协作记录
+    const mutatingTools = new Set(['room_create', 'room_join', 'room_send', 'room_task', 'room_minutes', 'room_end']);
+    if (isPostgresConfigured() && mutatingTools.has(name)) {
+      const codeFromArgs = typeof args.code === 'string' ? args.code.trim().toUpperCase() : '';
+      const codeFromText = !codeFromArgs && Array.isArray(result.content)
+        ? String((result.content[0] as { text?: string } | undefined)?.text ?? '').match(/\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}\b/)?.[0] ?? ''
+        : '';
+      const targetCode = codeFromArgs || codeFromText;
+      if (targetCode) {
+        try {
+          const store = getServerUpstashClient();
+          const room = await getRoom(store, targetCode);
+          const [messages, board, report] = await Promise.all([
+            listMessages(store, targetCode, 0),
+            getTaskBoard(store, targetCode).catch(() => null),
+            getRoomReport(store, targetCode).catch(() => null),
+          ]);
+          await upsertRoomSnapshot({
+            room,
+            ownerUserId: verifiedPrincipal?.userId,
+            messages,
+            board,
+            report,
+          });
+        } catch {
+          // 同步失败不影响当前 MCP 工具正常返回
+        }
+      }
+    }
+
+    return result;
   });
 
   const transport = new StreamableHTTPServerTransport({

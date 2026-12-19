@@ -1,6 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import type { Message, Room, RoomReport, TaskBoard } from '@agent-room/shared';
 import { applyPrivateApiHeaders, AuthError, requireUser, sendApiError } from './_auth.js';
-import { getServerUpstashClient } from './_store.js';
+import {
+  appendDurableMessage,
+  isPostgresConfigured,
+  updateDurableRoomPart,
+  upsertRoomSnapshot,
+} from './_db.js';
+import { getServerUpstashClient, hydrateRoomFromPostgres } from './_store.js';
 
 /**
  * 允许前端 BFF 代理执行的 Redis 命令白名单（严格收敛到 @agent-room/upstash-client 实际使用的集合）
@@ -29,7 +36,7 @@ const ALLOWED_COMMANDS = new Set([
 ]);
 
 /**
- * 允许访问的业务键前缀（明确排除 user:* 等服务端私有命名空间，防止越权读写他人房间列表）
+ * 允许访问的业务键前缀（明确排除 user:* / mcp-token:* 等服务端私有命名空间，防止越权读写）
  */
 const ALLOWED_KEY_PREFIXES = [
   'room:',
@@ -98,7 +105,6 @@ export function validateRoomCommand(cmd: unknown): readonly (string | number)[] 
     return normalized;
   }
 
-  // 非 EVAL 命令：第 1 个参数（DEL 允许多个键）必须全部落在业务房间前缀内
   if (verb === 'DEL') {
     for (let i = 1; i < normalized.length; i++) {
       if (!isAllowedKey(normalized[i])) {
@@ -116,7 +122,53 @@ export function validateRoomCommand(cmd: unknown): readonly (string | number)[] 
 }
 
 /**
- * 鉴权房间存储代理接口（替代浏览器端直连 Upstash，彻底消除 VITE_UPSTASH_* 凭据暴露）
+ * Phase 3A 冷热双写镜像：将核心房间、消息、任务板与报告写入同步归档到 Neon Postgres（失败不阻断热路径）
+ */
+async function mirrorCommandsToPostgres(
+  cmds: readonly (readonly (string | number)[])[],
+  userId: string,
+): Promise<void> {
+  if (!isPostgresConfigured()) return;
+  for (const cmd of cmds) {
+    const verb = String(cmd[0]);
+    const key = typeof cmd[1] === 'string' ? cmd[1] : '';
+    try {
+      if (verb === 'SET' && key.startsWith('room:') && typeof cmd[2] === 'string') {
+        const room = JSON.parse(cmd[2]) as Room;
+        await upsertRoomSnapshot({ room, ownerUserId: userId });
+      } else if (verb === 'RPUSH' && key.startsWith('room-msgs:') && typeof cmd[2] === 'string') {
+        const code = key.slice('room-msgs:'.length);
+        for (let i = 2; i < cmd.length; i++) {
+          if (typeof cmd[i] === 'string') {
+            await appendDurableMessage(code, JSON.parse(cmd[i] as string) as Message);
+          }
+        }
+      } else if (verb === 'SET' && key.startsWith('room-report:') && typeof cmd[2] === 'string') {
+        const code = key.slice('room-report:'.length);
+        await updateDurableRoomPart(code, { report: JSON.parse(cmd[2]) as RoomReport });
+      } else if (verb === 'SET' && key.startsWith('task-board:') && typeof cmd[2] === 'string') {
+        const code = key.slice('task-board:'.length);
+        await updateDurableRoomPart(code, { board: JSON.parse(cmd[2]) as TaskBoard });
+      } else if (verb === 'EVAL') {
+        // NOTE: 任务板更新走 Lua CAS，捕获成功后把 Redis 最新任务板快照同步到 Postgres
+        const key1 = typeof cmd[3] === 'string' ? cmd[3] : '';
+        if (key1.startsWith('task-board:')) {
+          const code = key1.slice('task-board:'.length);
+          const store = getServerUpstashClient();
+          const latest = await store.command<string | null>(['GET', key1]);
+          if (latest) {
+            await updateDurableRoomPart(code, { board: JSON.parse(latest) as TaskBoard });
+          }
+        }
+      }
+    } catch {
+      // 永久镜像写入失败不阻断实时会话热路径
+    }
+  }
+}
+
+/**
+ * 鉴权房间存储代理接口（替代浏览器端直连 Upstash，并承担 Phase 3A 的 Neon Postgres 冷热双写与过期回源）
  */
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   applyPrivateApiHeaders(res, 'POST, OPTIONS');
@@ -131,7 +183,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   }
 
   try {
-    await requireUser(req);
+    const user = await requireUser(req);
     const store = getServerUpstashClient();
     const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) as Record<string, unknown> | null;
 
@@ -141,7 +193,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
     if (body.op === 'command') {
       const cmd = validateRoomCommand(body.cmd);
-      const result = await store.command(cmd);
+      let result = await store.command(cmd);
+
+      // Phase 3A 过期自动回源：当 Redis 24h TTL 过期未命中 room: / room-report: 时从 Neon Postgres 恢复
+      if (result === null && cmd[0] === 'GET' && typeof cmd[1] === 'string' && isPostgresConfigured()) {
+        if (cmd[1].startsWith('room:')) {
+          const hydrated = await hydrateRoomFromPostgres(store, cmd[1].slice('room:'.length));
+          if (hydrated) result = hydrated.roomRaw;
+        } else if (cmd[1].startsWith('room-report:')) {
+          const hydrated = await hydrateRoomFromPostgres(store, cmd[1].slice('room-report:'.length));
+          if (hydrated) result = hydrated.reportRaw;
+        }
+      }
+
+      await mirrorCommandsToPostgres([cmd], user.userId);
       res.status(200).json({ result });
       return;
     }
@@ -152,6 +217,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       }
       const cmds = body.cmds.map(validateRoomCommand);
       const results = await store.pipeline(cmds);
+      await mirrorCommandsToPostgres(cmds, user.userId);
       res.status(200).json({ results });
       return;
     }

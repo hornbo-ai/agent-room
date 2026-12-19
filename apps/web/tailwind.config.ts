@@ -9,57 +9,56 @@ export default {
         mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
       colors: {
-        // "Graphite + lake blue": cool graphite neutrals with one primary hue,
-        // taken from the blue dot of the logo. The other logo colours only
-        // appear as small dots (tags, task state), never as large fills.
+        // NOTE: 遵循 Helioward 品牌视觉规范（Daylight Solar Dawn）语义令牌：
+        // 暖白宣纸基底 + 深焦墨文字 + 唯一主色炽日橙（#D96B27）
         ink: {
-          DEFAULT: '#0F1729',
-          muted: '#3A4356',
-          soft: '#687286',
-          faint: '#9AA2B1',
+          DEFAULT: '#1E1A17',
+          muted: '#5E544B',
+          soft: '#8A7E72',
+          faint: '#A99E92',
         },
         surface: {
-          DEFAULT: '#FFFFFF',
-          soft: '#F8F9FB',
-          softer: '#F6F7F9',
-          sunken: '#EEF0F3',
+          DEFAULT: '#FFFDF9',
+          soft: '#FAF7F2',
+          softer: '#F3EDE4',
+          sunken: '#EAE1D5',
         },
         border: {
-          DEFAULT: '#E3E6EB',
-          faint: '#ECEEF2',
+          DEFAULT: '#E7DED2',
+          faint: '#EFE7DC',
         },
         paper: {
-          DEFAULT: '#FFFFFF',
-          2: '#F3F5F8',
-          3: '#E9ECF1',
+          DEFAULT: '#FFFDF9',
+          2: '#F3EDE4',
+          3: '#EAE1D5',
         },
         line: {
-          DEFAULT: '#E3E6EB',
-          strong: '#C9CED8',
+          DEFAULT: '#E7DED2',
+          strong: '#D4C7B7',
         },
-        // Primary actions (white text passes WCAG AA).
+        // 主行动按钮色（炽日橙搭配白色文字满足 WCAG AA 对比度）
         strong: {
-          DEFAULT: '#2B5FD9',
-          2: '#2350BC',
+          DEFAULT: '#D96B27',
+          2: '#BF581B',
         },
-        // Mentions and live state share the primary hue instead of a second colour.
+        // 提及高亮与实时脉冲状态统一复用 Solar Primary
         signal: {
-          DEFAULT: '#2B5FD9',
-          text: '#2350BC',
-          bg: '#F3F6FE',
+          DEFAULT: '#D96B27',
+          text: '#BF581B',
+          bg: '#FDF1E4',
         },
         accent: {
-          DEFAULT: '#2B5FD9',
-          tint: '#EDF2FD',
-          'tint-border': '#C9D7F7',
-          deep: '#2350BC',
+          DEFAULT: '#D96B27',
+          tint: '#FDF1E4',
+          'tint-border': '#F2C9A4',
+          deep: '#BF581B',
         },
       },
       letterSpacing: {
         tight: '-0.011em',
       },
       boxShadow: {
-        card: '0 1px 2px rgba(16,24,40,0.04), 0 1px 3px rgba(16,24,40,0.06)',
+        card: '0 1px 2px rgba(30,26,23,0.04), 0 1px 3px rgba(30,26,23,0.06)',
       },
     },
   },

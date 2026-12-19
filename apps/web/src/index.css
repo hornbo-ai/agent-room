@@ -3,16 +3,29 @@
 @tailwind utilities;
 
 html, body, #root { height: 100%; }
-body { background: #F4F5F7; }
+body {
+  background: #FAF7F2;
+  color: #1E1A17;
+}
 
-/* Colours the room's motion draws with (same values as the Tailwind theme). */
+/* NOTE: Helioward Daylight Solar Dawn 动效色彩变量，与 tailwind.config.ts 保持一致 */
 :root {
-  --fx-signal: #2B5FD9;
-  --fx-ok: #059669;
-  --fx-ok-bg: #ECFDF5;
-  --fx-danger: #E11D48;
-  --fx-paper: #FFFFFF;
-  --fx-line: #E5E7EB;
+  --fx-signal: #D96B27;
+  --fx-ok: #2D7D5F;
+  --fx-ok-bg: #EAF5F0;
+  --fx-danger: #C44936;
+  --fx-paper: #FFFDF9;
+  --fx-line: #E7DED2;
+}
+
+/* Helioward 左侧证据竖线标识：用于高优先级、已归档或可信证据卡片 */
+.hw-evidence-rail {
+  border-left: 2.5px solid #D96B27;
+}
+
+/* Helioward 暖阳顶部环境光晕 */
+.hw-daylight-glow {
+  background-image: radial-gradient(720px circle at 18% 0%, rgba(217, 107, 39, 0.08), transparent 65%);
 }
 
 /* Thinking indicator: three dots that fade and lift in a wave. */

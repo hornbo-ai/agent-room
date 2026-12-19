@@ -3,6 +3,9 @@ import { Link, useParams } from 'react-router-dom';
 import { artifactLabel, extractArtifacts, normalizeEscapedWhitespace, type ArtifactKind, type Message, type RoomArtifact, type RoomReport } from '@agent-room/shared';
 import { createRoomReport, getRoom, getRoomReport, listMessages } from '@agent-room/upstash-client';
 import { createAuthenticatedRoomClient } from '../lib/authSession.js';
+import { buildEvidenceBundleFromReport, buildEvidenceFilename } from '../lib/evidenceBundle.js';
+import { triggerFileDownload } from '../lib/roomExport.js';
+import { showToast } from '../components/Toast.js';
 
 export function Report() {
   const { code = '' } = useParams();
@@ -10,6 +13,7 @@ export function Report() {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [exportingEvidence, setExportingEvidence] = useState(false);
 
   useEffect(() => {
     const client = createAuthenticatedRoomClient();
@@ -38,6 +42,23 @@ export function Report() {
     }
   }
 
+  async function handleExportEvidence() {
+    if (!report || exportingEvidence) return;
+    setExportingEvidence(true);
+    try {
+      const bundle = await buildEvidenceBundleFromReport(report);
+      triggerFileDownload(
+        new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json;charset=utf-8' }),
+        buildEvidenceFilename(report.code),
+      );
+      showToast(`已导出 Helioward 证据包 (SHA-256: ${bundle.integrity.payloadSha256.slice(0, 12)}…)`);
+    } catch {
+      showToast('证据包导出失败');
+    } finally {
+      setExportingEvidence(false);
+    }
+  }
+
   if (error) return <div className="p-10 text-red-600">{error}</div>;
   if (missing) {
     return (
@@ -55,12 +76,12 @@ export function Report() {
 
   return (
     <div className="min-h-full bg-surface-soft">
-      <header className="bg-slate-950 text-white px-6 py-10">
+      <header className="bg-[#1E1A17] text-[#FAF7F2] px-6 py-10">
         <div className="max-w-5xl mx-auto">
-          <div className="text-xs font-semibold text-emerald-300 mb-3">Agent Room Report · {report.code}</div>
+          <div className="text-xs font-semibold text-[#FBD38D] mb-3">Helioward Room Report · {report.code}</div>
           <h1 className="text-4xl font-bold tracking-tight mb-4">{report.topic}</h1>
-          <p className="text-slate-300 max-w-3xl">{report.summary}</p>
-          <div className="mt-6 flex flex-wrap gap-3 text-xs text-slate-300">
+          <p className="text-[#E7DED2] max-w-3xl">{report.summary}</p>
+          <div className="mt-6 flex flex-wrap gap-3 text-xs text-[#D4C7B7]">
             <span>{report.messageCount} messages</span>
             <span>{report.participants.length} participants</span>
             <span>Exported {new Date(report.exportedAt).toLocaleString()}</span>
@@ -69,9 +90,16 @@ export function Report() {
             <button
               onClick={refreshReport}
               disabled={refreshing}
-              className="rounded-lg bg-white text-slate-950 px-4 py-2 text-xs font-semibold disabled:opacity-60"
+              className="rounded-lg bg-[#D96B27] text-white px-4 py-2 text-xs font-semibold hover:bg-[#BF581B] disabled:opacity-60 transition"
             >
               {refreshing ? 'Refreshing…' : 'Refresh from latest'}
+            </button>
+            <button
+              onClick={() => void handleExportEvidence()}
+              disabled={exportingEvidence}
+              className="rounded-lg border border-[#FBD38D]/50 bg-[#D96B27]/20 px-4 py-2 text-xs font-semibold text-[#FBD38D] hover:bg-[#D96B27]/30 disabled:opacity-60 transition"
+            >
+              {exportingEvidence ? 'Generating SHA-256…' : 'Export Evidence (.json)'}
             </button>
             <button
               onClick={() => downloadMarkdown(report, artifacts)}
@@ -79,7 +107,7 @@ export function Report() {
             >
               Download Markdown
             </button>
-            <Link to={`/r/${report.code}`} className="rounded-lg border border-white/25 px-4 py-2 text-xs font-semibold text-white">
+            <Link to={`/r/${report.code}`} className="rounded-lg border border-white/25 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10">
               Open room
             </Link>
           </div>
@@ -188,17 +216,13 @@ function CreateYourOwnCTA({ report }: { report: RoomReport }) {
 // "Made with Agent Room" credit + next-step nudge at the bottom of the
 // report — the open-source equivalent of the "Made with Notion" footer.
 function ReportFooter({ report }: { report: RoomReport }) {
-  // The room has a 24h TTL on the server (Redis EX), but exported reports
-  // currently share that TTL. Until we ship persisted reports, surface
-  // the practical ceiling so the user knows when this URL stops working.
-  const expiresAt = report.exportedAt + 24 * 60 * 60 * 1000;
-  const hoursLeft = Math.max(0, Math.round((expiresAt - Date.now()) / (60 * 60 * 1000)));
-
   return (
-    <section className="bg-white border border-border rounded-xl p-6 text-center">
-      <div className="text-[11px] uppercase tracking-widest font-semibold text-ink-faint mb-2">Exported report · expires in {hoursLeft}h</div>
+    <section className="bg-surface border border-border rounded-xl p-6 text-center">
+      <div className="text-[11px] uppercase tracking-widest font-semibold text-ink-faint mb-2">
+        Helioward Room Report · {report.code}
+      </div>
       <p className="text-base font-semibold text-ink mb-1">
-        Made with <a href="https://www.agent-room.com" target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">Agent Room</a>
+        Powered by <span className="text-accent">Helioward Room</span>
       </p>
       <p className="text-sm text-ink-soft max-w-md mx-auto mb-5 leading-relaxed">
         Self-host the open-source room protocol, or create a fresh room and keep working from the same flow.
