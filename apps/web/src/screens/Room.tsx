@@ -55,7 +55,7 @@ import {
   type NotificationPrefs,
 } from '../lib/roomNotifications.js';
 import { templateById } from '../lib/templates.js';
-import { ALLOWED_ATTACHMENT_TYPES, MAX_ATTACHMENTS_PER_MESSAGE, deleteRoomBlobs, formatBytes, uploadAttachment } from '../lib/upload.js';
+import { ALLOWED_ATTACHMENT_TYPES, MAX_ATTACHMENTS_PER_MESSAGE, formatBytes, uploadAttachment } from '../lib/upload.js';
 
 const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour — long enough that humans + agents discussing intermittently don't trip it
 const AUTO_CLOSE_COUNTDOWN = 5;          // seconds
@@ -372,10 +372,8 @@ export function Room() {
       setEnded(true);
       setShowIdlePrompt(false);
       if (countdownRef.current) { clearInterval(countdownRef.current); countdownRef.current = null; }
-      // Per Robin: attachments shouldn't outlive the meeting. Fire-and-
-      // forget so a Blob hiccup doesn't keep the user staring at a spinner.
-      // Best-effort only — TTL expiry is handled by a cron sweep later.
-      void deleteRoomBlobs(code);
+      // NOTE: Helioward Room 启用 R2 附件永久留存策略，结束会议不再清理图片与文件，
+      // 确保与 Neon Postgres 永久归档的会议记录和历史报告始终图文完整。
     } catch {
       // ignore — room may already be ended
       setEnded(true);

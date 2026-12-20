@@ -4,6 +4,7 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { S3Client, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3';
+import { applyPrivateApiHeaders, requireUser, sendApiError } from './_auth.js';
 
 interface R2Env {
   accountId: string;
@@ -39,8 +40,30 @@ function getR2Client(env: R2Env): S3Client {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
+  applyPrivateApiHeaders(res, 'POST, OPTIONS');
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'method_not_allowed', message: 'Use POST.' });
+    return;
+  }
+
+  // NOTE: 强制校验登录身份，防止未授权请求删除私有 R2 中的历史图片与附件
+  try {
+    await requireUser(req);
+  } catch (err) {
+    sendApiError(res, err);
+    return;
+  }
+
+  // NOTE: 配合 Neon Postgres 永久归档策略，默认永久保留 R2 附件；
+  // 仅当显式配置环境变量 R2_DELETE_ON_END=true 时才在结束会议时清理对象。
+  if (process.env.R2_DELETE_ON_END !== 'true') {
+    res.status(200).json({ ok: true, deleted: 0, preserved: true, note: 'permanent_retention_enabled' });
     return;
   }
 

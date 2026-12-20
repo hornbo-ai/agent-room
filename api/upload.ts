@@ -15,6 +15,7 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { Buffer } from 'node:buffer';
+import { applyPrivateApiHeaders, requireUser, sendApiError } from './_auth.js';
 import {
   ALLOWED_UPLOAD_MIMES,
   MAX_UPLOAD_BYTES,
@@ -27,8 +28,23 @@ import {
 export const config = { api: { bodyParser: false } };
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
+  applyPrivateApiHeaders(res, 'POST, OPTIONS');
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'method_not_allowed', message: 'Use POST.' });
+    return;
+  }
+
+  // NOTE: 强制通过 Clerk 登录与 ALLOWED_EMAILS 白名单校验，防止未授权请求消耗私有 R2 存储额度
+  try {
+    await requireUser(req);
+  } catch (err) {
+    sendApiError(res, err);
     return;
   }
 

@@ -52,13 +52,23 @@ export function getCurrentUserProfile(): CurrentUserProfile | null {
   return currentUserProfile;
 }
 
-async function getBearerHeader(): Promise<Record<string, string>> {
+/**
+ * 获取仅含 Authorization Bearer 的请求头（供 multipart FormData 上传等非 JSON 请求复用）
+ */
+export async function getAuthorizationHeader(): Promise<Record<string, string>> {
   const token = tokenProvider ? await tokenProvider() : null;
   if (!token) {
     throw new UpstashError('Session expired. Please sign in again.');
   }
   return {
     'Authorization': `Bearer ${token}`,
+  };
+}
+
+async function getBearerHeader(): Promise<Record<string, string>> {
+  const auth = await getAuthorizationHeader();
+  return {
+    ...auth,
     'Content-Type': 'application/json',
     'Cache-Control': 'no-cache, no-store, must-revalidate',
     'Pragma': 'no-cache',

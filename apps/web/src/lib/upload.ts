@@ -1,4 +1,5 @@
 import type { MessageAttachment } from '@agent-room/shared';
+import { getAuthorizationHeader } from './authSession.js';
 
 // Tunables — kept in sync with api/upload.ts on the server side. The server
 // re-validates anyway; these constants exist for client-side preflight (so
@@ -78,28 +79,48 @@ export async function uploadAttachment(
     } catch { /* non-essential */ }
   }
 
-  const resp = await fetch('/api/upload', { method: 'POST', body: fd });
-  if (!resp.ok) {
-    let body: { error?: string; message?: string } = {};
-    try { body = (await resp.json()) as typeof body; } catch { /* keep empty */ }
+  // NOTE: 携带 Clerk Bearer Token 通过 /api/upload 鉴权；切勿手动设置 Content-Type，交由浏览器自动生成 multipart boundary
+  let authHeaders: Record<string, string>;
+  try {
+    authHeaders = await getAuthorizationHeader();
+  } catch (err) {
     throw new UploadError(
-      body.error ?? 'upload_failed',
+      'unauthorized',
+      401,
+      err instanceof Error ? err.message : 'Session expired. Please sign in again.',
+    );
+  }
+
+  const resp = await fetch('/api/upload', {
+    method: 'POST',
+    headers: authHeaders,
+    body: fd,
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    let body: { error?: string | { code?: string; message?: string }; message?: string } = {};
+    try { body = (await resp.json()) as typeof body; } catch { /* keep empty */ }
+    const errCode = typeof body.error === 'string' ? body.error : body.error?.code;
+    const errMsg = typeof body.error === 'object' && body.error?.message ? body.error.message : body.message;
+    throw new UploadError(
+      errCode ?? 'upload_failed',
       resp.status,
-      body.message ?? `Upload failed (${resp.status}).`,
+      errMsg ?? `Upload failed (${resp.status}).`,
     );
   }
   return (await resp.json()) as MessageAttachment;
 }
 
-// Best-effort cleanup hook called from the host's End-meeting handler.
-// Returns the count of blobs deleted (or 0 on any failure — endRoom should
-// not be blocked by Blob hiccups). Per Robin's "结束会议时清掉附件".
+// Best-effort cleanup hook. With Helioward permanent retention enabled,
+// `/api/delete-room-blobs` preserves R2 objects unless `R2_DELETE_ON_END=true`.
 export async function deleteRoomBlobs(roomCode: string): Promise<{ deleted: number }> {
   try {
+    const authHeaders = await getAuthorizationHeader();
     const resp = await fetch('/api/delete-room-blobs', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify({ roomCode }),
+      cache: 'no-store',
     });
     if (!resp.ok) return { deleted: 0 };
     const body = (await resp.json()) as { deleted?: number };
