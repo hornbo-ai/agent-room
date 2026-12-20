@@ -55,7 +55,9 @@ import {
   type NotificationPrefs,
 } from '../lib/roomNotifications.js';
 import { templateById } from '../lib/templates.js';
-import { ALLOWED_ATTACHMENT_TYPES, MAX_ATTACHMENTS_PER_MESSAGE, formatBytes, uploadAttachment } from '../lib/upload.js';
+import { ALLOWED_ATTACHMENT_TYPES, MAX_ATTACHMENTS_PER_MESSAGE, deriveDocSlugAndTitle, fetchAttachmentText, formatBytes, uploadAttachment } from '../lib/upload.js';
+import { DocConflictError, writeRoomDoc } from '@agent-room/upstash-client';
+import { MAX_DOC_BYTES, utf8ByteLength } from '@agent-room/shared';
 
 const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour — long enough that humans + agents discussing intermittently don't trip it
 const AUTO_CLOSE_COUNTDOWN = 5;          // seconds
@@ -411,6 +413,59 @@ export function Room() {
   const taskBoard = useTaskBoard(code);
   const docActor = useMemo(() => (self ? { name: self.name, client: 'web' as const } : null), [self]);
   const { count: activeDocCount, setCount: setActiveDocCount } = useRoomDocCount(code, showDocsPane);
+
+  /**
+   * 将聊天区中的 Markdown 附件一键转存为房间协作文档（Docs），同名冲突时自动追加后缀防覆盖
+   */
+  const handleSaveAttachmentAsDoc = useCallback(async (attachment: MessageAttachment) => {
+    if (!docActor || !code) return;
+    try {
+      const content = await fetchAttachmentText(attachment);
+      const byteSize = utf8ByteLength(content);
+      if (byteSize > MAX_DOC_BYTES) {
+        showToast(`文档大小 ${formatBytes(byteSize)} 超出房间 Docs 上限（128 KB）`);
+        return;
+      }
+      const client = createAuthenticatedRoomClient();
+      const { slug, title } = deriveDocSlugAndTitle(attachment);
+      let savedTitle = title;
+      try {
+        const res = await writeRoomDoc(client, code, {
+          slug,
+          title,
+          content,
+          actor: docActor,
+          summary: `从聊天附件「${attachment.name}」一键转存`,
+        });
+        savedTitle = res.doc.title;
+      } catch (err) {
+        if (err instanceof DocConflictError) {
+          const suffix = (attachment.id || Date.now().toString(36)).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6);
+          const uniqueSlug = `${slug.slice(0, 56)}-${suffix}`;
+          const res = await writeRoomDoc(client, code, {
+            slug: uniqueSlug,
+            title,
+            content,
+            actor: docActor,
+            summary: `从聊天附件「${attachment.name}」一键转存`,
+          });
+          savedTitle = res.doc.title;
+        } else {
+          throw err;
+        }
+      }
+      setActiveDocCount(prev => Math.max(prev + 1, 1));
+      setDocsActivated(true);
+      if (isDesktop) {
+        setDesktopView(isWideDesktop ? 'split' : 'docs');
+      } else {
+        setMobilePanel('docs');
+      }
+      showToast(`已转存为房间文档「${savedTitle}」并永久归档`);
+    } catch (err) {
+      showToast(err instanceof Error ? `转存失败：${err.message}` : '转存为 Doc 失败');
+    }
+  }, [code, docActor, isDesktop, isWideDesktop, setActiveDocCount]);
   // The owner's avatar hops when their task is verified and wobbles when it is blocked or rejected.
   const ownerReactions = useOwnerReactions(taskBoard.loaded ? taskBoard.board?.tasks ?? NO_TASKS : null);
   const openTaskCount = taskBoard.board?.tasks.filter(
@@ -2086,6 +2141,7 @@ export function Room() {
                       ambiguousNames={ambiguousNames}
                       layout="row"
                       mentioned={m.type !== 'sys' && m.name !== self.name && mentionsViewer(m.text ?? '', self.name)}
+                      onSaveAttachmentAsDoc={!ended && myCanSpeak ? handleSaveAttachmentAsDoc : undefined}
                     />
                   );
                 })}

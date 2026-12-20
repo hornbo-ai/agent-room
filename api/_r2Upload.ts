@@ -2,7 +2,7 @@
 // multipart HTTP endpoint (`api/upload.ts`) and MCP inline attachment uploads
 // (`api/_mcpTools.ts`). Prefixed with `_` so Vercel does not expose it as a route.
 
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 import type { MessageAttachment } from '@agent-room/shared';
 
@@ -11,6 +11,16 @@ export const UPLOAD_ROOM_CODE_RE = /^[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}$/;
 
 export function isValidUploadRoomCode(code: string): boolean {
   return UPLOAD_ROOM_CODE_RE.test(code);
+}
+
+const ROOM_STORAGE_KEY_RE = /^rooms\/[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}\/[a-zA-Z0-9._-]+\/[^/\\]+$/;
+
+/**
+ * 校验 R2 存储键是否严格位于 rooms/{roomCode}/{uuid}/{filename} 命名空间内，防止路径穿越
+ */
+export function isValidRoomStorageKey(key: string): boolean {
+  if (!key || key.length > 512 || key.includes('..')) return false;
+  return ROOM_STORAGE_KEY_RE.test(key);
 }
 
 export const ALLOWED_UPLOAD_MIMES = new Set([
@@ -174,4 +184,33 @@ export async function uploadBufferToR2(
     ...(isImage && input.width && Number.isFinite(input.width) && input.width > 0 ? { width: Math.round(input.width) } : {}),
     ...(isImage && input.height && Number.isFinite(input.height) && input.height > 0 ? { height: Math.round(input.height) } : {}),
   };
+}
+
+/**
+ * 服务端直读 R2 文本附件（供“一键转存为 Doc”使用，彻底规避浏览器直连 R2 的 CORS 跨域限制）
+ */
+export async function readTextFromR2(
+  env: R2Env,
+  key: string,
+  maxBytes: number,
+): Promise<string> {
+  if (!isValidRoomStorageKey(key)) {
+    throw new Error('Invalid R2 attachment key.');
+  }
+  const resp = await getR2Client(env).send(new GetObjectCommand({
+    Bucket: env.bucket,
+    Key: key,
+  }));
+  if (!resp.Body) {
+    throw new Error('Attachment body is empty.');
+  }
+  const contentLength = resp.ContentLength ?? 0;
+  if (contentLength > maxBytes) {
+    throw new Error(`Attachment exceeds ${maxBytes} bytes limit.`);
+  }
+  const bytes = await resp.Body.transformToByteArray();
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(`Attachment exceeds ${maxBytes} bytes limit.`);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
 }

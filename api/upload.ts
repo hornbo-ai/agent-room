@@ -19,28 +19,31 @@ import { applyPrivateApiHeaders, requireUser, sendApiError } from './_auth.js';
 import {
   ALLOWED_UPLOAD_MIMES,
   MAX_UPLOAD_BYTES,
+  isValidRoomStorageKey,
   isValidUploadRoomCode,
   readR2Env,
+  readTextFromR2,
   resolveUploadMime,
   uploadBufferToR2,
 } from './_r2Upload.js';
+import { MAX_DOC_BYTES } from '@agent-room/shared';
 
 export const config = { api: { bodyParser: false } };
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
-  applyPrivateApiHeaders(res, 'POST, OPTIONS');
+  applyPrivateApiHeaders(res, 'GET, POST, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();
     return;
   }
 
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'method_not_allowed', message: 'Use POST.' });
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    res.status(405).json({ error: 'method_not_allowed', message: 'Use GET or POST.' });
     return;
   }
 
-  // NOTE: 强制通过 Clerk 登录与 ALLOWED_EMAILS 白名单校验，防止未授权请求消耗私有 R2 存储额度
+  // NOTE: 强制通过 Clerk 登录与 ALLOWED_EMAILS 白名单校验，防止未授权请求读写私有 R2 存储桶
   try {
     await requireUser(req);
   } catch (err) {
@@ -54,6 +57,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       error: 'r2_not_configured',
       message: `R2 credentials not set. Vercel project Settings → Environment Variables: missing ${env.missing.join(', ')}.`,
     });
+    return;
+  }
+
+  // NOTE: GET /api/upload?key=rooms/{code}/{uuid}/{name} 专供前端“转存为 Doc”读取 .md 文本，免配 R2 CORS
+  if (req.method === 'GET') {
+    const rawKey = typeof req.query.key === 'string' ? req.query.key.trim() : '';
+    if (!isValidRoomStorageKey(rawKey)) {
+      res.status(400).json({ error: 'invalid_key', message: 'Missing or invalid attachment key.' });
+      return;
+    }
+    try {
+      const text = await readTextFromR2(env, rawKey, MAX_DOC_BYTES);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.status(200).send(text);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to read attachment.';
+      const status = msg.includes('exceeds') ? 413 : 500;
+      res.status(status).json({ error: status === 413 ? 'doc_too_large' : 'r2_get_failed', message: msg });
+    }
     return;
   }
 

@@ -36,6 +36,8 @@ interface Props {
   layout?: 'bubble' | 'row';
   // True when this message @mentions the viewer; row layout tints it amber.
   mentioned?: boolean;
+  // 聊天区 Markdown 附件一键转存为房间协作文档回调
+  onSaveAttachmentAsDoc?: (attachment: MessageAttachment) => Promise<void> | void;
 }
 
 interface PreviewImageState {
@@ -97,6 +99,7 @@ export const Bubble = memo(function Bubble({
   ambiguousNames,
   layout = 'bubble',
   mentioned = false,
+  onSaveAttachmentAsDoc,
 }: Props) {
   const [previewImage, setPreviewImage] = useState<PreviewImageState | null>(null);
   const anchorId = seq ? `msg-seq-${seq}` : undefined;
@@ -115,6 +118,7 @@ export const Bubble = memo(function Bubble({
           self={Boolean(self)}
           anchorId={anchorId}
           onPreviewImage={setPreviewImage}
+          onSaveAttachmentAsDoc={onSaveAttachmentAsDoc}
         />
         {previewImage && (
           <Suspense fallback={null}>
@@ -212,7 +216,11 @@ export const Bubble = memo(function Bubble({
             />
           )}
           {message.attachments?.length ? (
-            <AttachmentList attachments={message.attachments} onPreviewImage={setPreviewImage} />
+            <AttachmentList
+              attachments={message.attachments}
+              onPreviewImage={setPreviewImage}
+              onSaveAttachmentAsDoc={onSaveAttachmentAsDoc}
+            />
           ) : null}
         </div>
       </div>
@@ -251,6 +259,7 @@ function MessageRowView({
   self,
   anchorId,
   onPreviewImage,
+  onSaveAttachmentAsDoc,
 }: {
   message: Message;
   seq?: number;
@@ -263,6 +272,7 @@ function MessageRowView({
   self: boolean;
   anchorId?: string;
   onPreviewImage?: (img: PreviewImageState) => void;
+  onSaveAttachmentAsDoc?: (attachment: MessageAttachment) => Promise<void> | void;
 }) {
   if (message.type === 'sys') {
     const cursor: HighlightCursor = { next: 0, active: activeLocalHitIndex };
@@ -370,7 +380,11 @@ function MessageRowView({
             />
           )}
           {message.attachments?.length ? (
-            <AttachmentList attachments={message.attachments} onPreviewImage={onPreviewImage} />
+            <AttachmentList
+              attachments={message.attachments}
+              onPreviewImage={onPreviewImage}
+              onSaveAttachmentAsDoc={onSaveAttachmentAsDoc}
+            />
           ) : null}
         </div>
       </div>
@@ -399,16 +413,18 @@ function systemEventLabel(message: Message): string {
 function AttachmentList({
   attachments,
   onPreviewImage,
+  onSaveAttachmentAsDoc,
 }: {
   attachments: MessageAttachment[];
   onPreviewImage?: (img: PreviewImageState) => void;
+  onSaveAttachmentAsDoc?: (attachment: MessageAttachment) => Promise<void> | void;
 }) {
   return (
     <div className="mt-2 space-y-2">
       {attachments.map(attachment => (
         attachment.type === 'image'
           ? <ImageAttachment key={attachment.id} attachment={attachment} onPreviewImage={onPreviewImage} />
-          : <FileAttachment key={attachment.id} attachment={attachment} />
+          : <FileAttachment key={attachment.id} attachment={attachment} onSaveAsDoc={onSaveAttachmentAsDoc} />
       ))}
     </div>
   );
@@ -527,7 +543,13 @@ function InlineMarkdownImage({
   );
 }
 
-function FileAttachment({ attachment }: { attachment: MessageAttachment }) {
+function FileAttachment({
+  attachment,
+  onSaveAsDoc,
+}: {
+  attachment: MessageAttachment;
+  onSaveAsDoc?: (attachment: MessageAttachment) => Promise<void> | void;
+}) {
   return (
     <div className="flex items-center gap-3 rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-[11px]">
       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white/70 font-bold text-[10px] text-ink-muted">
@@ -537,14 +559,51 @@ function FileAttachment({ attachment }: { attachment: MessageAttachment }) {
         <div className="truncate font-semibold">{attachment.name}</div>
         <div className="opacity-60">{formatBytes(attachment.size)} · {attachment.mime}</div>
       </div>
-      <AttachmentActions attachment={attachment} />
+      <AttachmentActions attachment={attachment} onSaveAsDoc={onSaveAsDoc} />
     </div>
   );
 }
 
-function AttachmentActions({ attachment }: { attachment: MessageAttachment }) {
+function isMarkdownFileAttachment(attachment: MessageAttachment): boolean {
+  if (attachment.type !== 'file') return false;
+  const mime = (attachment.mime ?? '').toLowerCase();
+  const name = (attachment.name ?? '').toLowerCase();
+  return mime === 'text/markdown' || name.endsWith('.md') || name.endsWith('.markdown');
+}
+
+function AttachmentActions({
+  attachment,
+  onSaveAsDoc,
+}: {
+  attachment: MessageAttachment;
+  onSaveAsDoc?: (attachment: MessageAttachment) => Promise<void> | void;
+}) {
+  const [savingDoc, setSavingDoc] = useState(false);
+  const canSaveAsDoc = Boolean(onSaveAsDoc && isMarkdownFileAttachment(attachment));
+
+  async function handleSaveClick() {
+    if (!onSaveAsDoc || savingDoc) return;
+    setSavingDoc(true);
+    try {
+      await onSaveAsDoc(attachment);
+    } finally {
+      setSavingDoc(false);
+    }
+  }
+
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      {canSaveAsDoc && (
+        <button
+          type="button"
+          disabled={savingDoc}
+          onClick={() => { void handleSaveClick(); }}
+          title="将此 Markdown 附件转存为房间协作文档（Docs）并永久归档"
+          className="rounded-md border border-accent-tint-border bg-accent-tint px-2 py-1 font-semibold text-accent-deep hover:bg-accent-tint/80 disabled:opacity-60 transition"
+        >
+          {savingDoc ? '转存中…' : '转存为 Doc'}
+        </button>
+      )}
       <a
         href={attachment.url}
         target="_blank"

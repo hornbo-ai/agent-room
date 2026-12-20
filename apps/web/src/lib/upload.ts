@@ -152,3 +152,74 @@ export function formatBytes(size: number): string {
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/**
+ * 判断附件是否为可一键转存为房间协作文档（room_doc）的 Markdown 文件
+ */
+export function isMarkdownAttachment(attachment: MessageAttachment): boolean {
+  if (attachment.type !== 'file') return false;
+  const mime = (attachment.mime ?? '').toLowerCase();
+  const name = (attachment.name ?? '').toLowerCase();
+  return mime === 'text/markdown' || name.endsWith('.md') || name.endsWith('.markdown');
+}
+
+/**
+ * 从附件文件名推导合法的 room_doc slug（纯 ASCII 小写短横线）与可读标题（保留中文原名）
+ */
+export function deriveDocSlugAndTitle(attachment: MessageAttachment): { slug: string; title: string } {
+  const rawName = (attachment.name || 'document.md').trim();
+  const baseName = rawName.replace(/\.(md|markdown)$/i, '').trim() || 'document';
+  const title = baseName.slice(0, 120);
+  const asciiSlug = baseName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 56);
+  const fallbackId = (attachment.id || 'doc').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'md';
+  const slug = asciiSlug.length >= 2 ? asciiSlug : `doc-${fallbackId}`;
+  return { slug, title };
+}
+
+function extractStorageKeyFromAttachment(attachment: MessageAttachment): string | null {
+  if (attachment.storageKey && attachment.storageKey.startsWith('rooms/')) {
+    return attachment.storageKey;
+  }
+  try {
+    const pathname = decodeURIComponent(new URL(attachment.url).pathname).replace(/^\/+/, '');
+    if (pathname.startsWith('rooms/')) return pathname;
+  } catch { /* ignore */ }
+  return null;
+}
+
+/**
+ * 通过服务端鉴权代理 GET /api/upload?key=... 读取 Markdown 附件文本（彻底免除 R2 浏览器端 CORS 限制）
+ */
+export async function fetchAttachmentText(attachment: MessageAttachment): Promise<string> {
+  const key = extractStorageKeyFromAttachment(attachment);
+  if (key) {
+    const authHeaders = await getAuthorizationHeader();
+    const resp = await fetch(`/api/upload?key=${encodeURIComponent(key)}`, {
+      method: 'GET',
+      headers: authHeaders,
+      cache: 'no-store',
+    });
+    if (!resp.ok) {
+      let body: { error?: string | { code?: string; message?: string }; message?: string } = {};
+      try { body = (await resp.json()) as typeof body; } catch { /* ignore */ }
+      const errMsg = typeof body.error === 'object' && body.error?.message ? body.error.message : body.message;
+      throw new UploadError(
+        resp.status === 413 ? 'doc_too_large' : 'read_failed',
+        resp.status,
+        errMsg ?? `读取附件内容失败 (HTTP ${resp.status})`,
+      );
+    }
+    return await resp.text();
+  }
+
+  // 非 R2 外链回退到浏览器直接读取
+  const resp = await fetch(attachment.url);
+  if (!resp.ok) {
+    throw new UploadError('read_failed', resp.status, `读取附件内容失败 (HTTP ${resp.status})`);
+  }
+  return await resp.text();
+}
