@@ -81,7 +81,9 @@ export function RoomDocsPane({ roomDocs, roomCode, isHost, ended, canSpeak, comp
   const editContentRef = useRef<string>(editContent);
   editContentRef.current = editContent;
 
-  // Outline & History/Diff drawers
+  // Outline & History/Diff drawers & collapsible document directory list
+  const [docListOpen, setDocListOpen] = useState(!compact && docs.length > 1);
+  const docListUserToggledRef = useRef(false);
   const [outlineOpen, setOutlineOpen] = useState(!compact);
   const [activeOutlineLine, setActiveOutlineLine] = useState<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -111,6 +113,13 @@ export function RoomDocsPane({ roomDocs, roomCode, isHost, ended, canSpeak, comp
   useEffect(() => {
     if (compact) setOutlineOpen(false);
   }, [compact]);
+
+  // NOTE: 文档异步加载完成且房间内有 2 篇及以上文档时，自动展开文档列表视图（若用户手动折叠/展开过则尊重用户选择）
+  useEffect(() => {
+    if (!docListUserToggledRef.current && !compact && docs.length > 1) {
+      setDocListOpen(true);
+    }
+  }, [compact, docs.length]);
 
   const outline = useMemo(
     () => (activeDoc ? extractDocOutline(activeDoc.content) : []),
@@ -412,25 +421,44 @@ export function RoomDocsPane({ roomDocs, roomCode, isHost, ended, canSpeak, comp
       {/* Top doc bar: selector, archive filter, create, refresh */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-paper px-3 py-2 sm:px-4">
         {docs.length > 0 ? (
-          <select
-            value={selectedSlug ?? ''}
-            onChange={e => {
-              const nextSlug = e.target.value || null;
-              setCreating(false);
-              if (editing && editSlug && nextSlug !== editSlug) {
-                cancelEditing();
-              }
-              selectDoc(nextSlug);
-            }}
-            aria-label="Select document"
-            className="h-8 min-w-[160px] max-w-[260px] flex-1 rounded-lg border border-line bg-paper px-2.5 text-[12px] font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-          >
-            {docs.map(d => (
-              <option key={d.slug} value={d.slug}>
-                {d.title} (rev {d.rev}{d.status !== 'active' ? ` · ${d.status}` : ''})
-              </option>
-            ))}
-          </select>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                docListUserToggledRef.current = true;
+                setDocListOpen(v => !v);
+              }}
+              aria-expanded={docListOpen}
+              title={docListOpen ? '收起文档列表' : '展开全部文档列表'}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                docListOpen
+                  ? 'border-accent-tint-border bg-accent-tint text-accent-deep'
+                  : 'border-line bg-paper text-ink-muted hover:border-line-strong hover:text-ink'
+              }`}
+            >
+              <span aria-hidden="true">☰</span>
+              <span>列表 ({docs.length})</span>
+            </button>
+            <select
+              value={selectedSlug ?? ''}
+              onChange={e => {
+                const nextSlug = e.target.value || null;
+                setCreating(false);
+                if (editing && editSlug && nextSlug !== editSlug) {
+                  cancelEditing();
+                }
+                selectDoc(nextSlug);
+              }}
+              aria-label="Select document"
+              className="h-8 min-w-[140px] max-w-[260px] flex-1 rounded-lg border border-line bg-paper px-2.5 text-[12px] font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+            >
+              {docs.map(d => (
+                <option key={d.slug} value={d.slug}>
+                  {d.title} (rev {d.rev}{d.status !== 'active' ? ` · ${d.status}` : ''})
+                </option>
+              ))}
+            </select>
+          </div>
         ) : (
           <span className="text-[12px] font-medium text-ink-soft">
             {loaded ? 'No documents yet' : 'Loading documents…'}
@@ -467,6 +495,62 @@ export function RoomDocsPane({ roomDocs, roomCode, isHost, ended, canSpeak, comp
           )}
         </div>
       </div>
+
+      {/* Collapsible Document Directory List */}
+      {docListOpen && docs.length > 0 && !creating && (
+        <div
+          aria-label="Room documents list"
+          className="max-h-48 shrink-0 overflow-y-auto border-b border-line bg-surface-soft/70 px-3 py-2 sm:px-4"
+        >
+          <div className="space-y-1.5">
+            {docs.map(d => {
+              const isSelected = d.slug === selectedSlug;
+              const badge = docStatusBadge(d.status);
+              return (
+                <button
+                  key={d.slug}
+                  type="button"
+                  onClick={() => {
+                    setCreating(false);
+                    if (editing && editSlug && d.slug !== editSlug) {
+                      cancelEditing();
+                    }
+                    selectDoc(d.slug);
+                  }}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition ${
+                    isSelected
+                      ? 'hw-evidence-rail border-accent-tint-border bg-accent-tint/60'
+                      : 'border-line bg-paper hover:border-line-strong hover:bg-paper-2/50'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`truncate text-[12px] font-semibold ${isSelected ? 'text-accent-deep' : 'text-ink'}`}>
+                        {d.title}
+                      </span>
+                      <span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                      <span className="rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                        rev {d.rev}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-ink-soft">
+                      <span className="font-mono">{d.slug}</span>
+                      <span>·</span>
+                      <span>Updated by {d.updatedBy} ({formatDocUpdatedAgo(d.updatedAt)})</span>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right font-mono text-[10px] text-ink-soft">
+                    <div>{d.lineCount} lines</div>
+                    <div>{formatDocBytes(d.byteLength)}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Create New Document Form */}
       {creating ? (
