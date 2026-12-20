@@ -8,10 +8,13 @@ import {
   upsertRoomSnapshot,
 } from './_db.js';
 import {
+  clearEmptyDocCache,
   clearEmptyMessageCache,
   getServerUpstashClient,
+  hydrateDocsIfMissing,
   hydrateMessagesIfMissing,
   hydrateRoomFromPostgres,
+  syncRoomDocToPostgres,
 } from './_store.js';
 
 /**
@@ -156,14 +159,25 @@ async function mirrorCommandsToPostgres(
         const code = key.slice('task-board:'.length);
         await updateDurableRoomPart(code, { board: JSON.parse(cmd[2]) as TaskBoard });
       } else if (verb === 'EVAL') {
-        // NOTE: 任务板更新走 Lua CAS，捕获成功后把 Redis 最新任务板快照同步到 Postgres
+        // NOTE: 任务板与协作文档均走 Lua CAS，捕获成功后把 Redis 最新快照同步到 Postgres
         const key1 = typeof cmd[3] === 'string' ? cmd[3] : '';
+        const key2 = typeof cmd[4] === 'string' ? cmd[4] : '';
         if (key1.startsWith('task-board:')) {
           const code = key1.slice('task-board:'.length);
           const store = getServerUpstashClient();
           const latest = await store.command<string | null>(['GET', key1]);
           if (latest) {
             await updateDurableRoomPart(code, { board: JSON.parse(latest) as TaskBoard });
+          }
+        } else if (key2.startsWith('room-doc:')) {
+          // room-doc:{code}:{slug}
+          const rest = key2.slice('room-doc:'.length);
+          const sep = rest.indexOf(':');
+          if (sep > 0) {
+            const code = rest.slice(0, sep);
+            const slug = rest.slice(sep + 1);
+            clearEmptyDocCache(code);
+            await syncRoomDocToPostgres(getServerUpstashClient(), code, slug);
           }
         }
       }
@@ -209,6 +223,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         } else if (cmd[1].startsWith('room-report:')) {
           const hydrated = await hydrateRoomFromPostgres(store, cmd[1].slice('room-report:'.length));
           if (hydrated) result = hydrated.reportRaw;
+        } else if (cmd[1].startsWith('room-doc:')) {
+          const rest = cmd[1].slice('room-doc:'.length);
+          const sep = rest.indexOf(':');
+          if (sep > 0) {
+            const restored = await hydrateDocsIfMissing(store, rest.slice(0, sep));
+            if (restored > 0) {
+              result = await store.command(cmd);
+            }
+          }
         }
       } else if (
         cmd[0] === 'LRANGE'
@@ -244,6 +267,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           const c = cmds[i]!;
           if (c[0] === 'LLEN' && typeof c[1] === 'string' && c[1].startsWith('room-msgs:') && Number(results[i] ?? 0) === 0) {
             const restored = await hydrateMessagesIfMissing(store, c[1].slice('room-msgs:'.length));
+            if (restored > 0) shouldReread = true;
+          } else if (c[0] === 'SCARD' && typeof c[1] === 'string' && c[1].startsWith('room-docs-index:') && Number(results[i] ?? 0) === 0) {
+            const restored = await hydrateDocsIfMissing(store, c[1].slice('room-docs-index:'.length));
             if (restored > 0) shouldReread = true;
           }
         }

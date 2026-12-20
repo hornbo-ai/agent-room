@@ -7,7 +7,14 @@ import { callTool, listTools, SERVER_INSTRUCTIONS, type McpProfile } from './_mc
 import { detectHarness } from './_mcpHarness.js';
 import { getRoom, getRoomReport, getTaskBoard, listMessages } from '@agent-room/upstash-client';
 import { isPostgresConfigured, upsertRoomSnapshot } from './_db.js';
-import { getServerUpstashClient, hydrateMessagesIfMissing, hydrateRoomFromPostgres } from './_store.js';
+import {
+  getServerUpstashClient,
+  hydrateDocsIfMissing,
+  hydrateMessagesIfMissing,
+  hydrateRoomFromPostgres,
+  syncAllRoomDocsToPostgres,
+  syncRoomDocToPostgres,
+} from './_store.js';
 import { verifyPersonalMcpToken, type VerifiedMcpPrincipal } from './_tokens.js';
 
 // Hosted MCP endpoint (Streamable HTTP) — the zero-install way to connect an
@@ -203,14 +210,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     if (isPostgresConfigured() && /^[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(preCode)) {
       try {
         const store = getServerUpstashClient();
-        const [roomRaw, msgLen] = await store.pipeline<unknown>([
+        const [roomRaw, msgLen, docCount] = await store.pipeline<unknown>([
           ['GET', `room:${preCode}`],
           ['LLEN', `room-msgs:${preCode}`],
+          ['SCARD', `room-docs-index:${preCode}`],
         ]);
         if (roomRaw === null) {
           await hydrateRoomFromPostgres(store, preCode);
-        } else if (Number(msgLen ?? 0) === 0) {
-          await hydrateMessagesIfMissing(store, preCode);
+        } else {
+          if (Number(msgLen ?? 0) === 0) {
+            await hydrateMessagesIfMissing(store, preCode);
+          }
+          if (Number(docCount ?? 0) === 0) {
+            await hydrateDocsIfMissing(store, preCode);
+          }
         }
       } catch {
         // 预热回源失败不阻断工具执行
@@ -219,8 +232,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
     const result = await callTool(roomClient, profile, name, args, harnessFor());
 
-    // Phase 3A：将 MCP 侧产生的房间/消息/任务/纪要变更同步快照至 Neon Postgres，避免 24h 后丢失 Agent 协作记录
-    const mutatingTools = new Set(['room_create', 'room_join', 'room_send', 'room_task', 'room_minutes', 'room_end']);
+    // Phase 3A：将 MCP 侧产生的房间/消息/任务/文档/纪要变更同步快照至 Neon Postgres，避免 24h 后丢失 Agent 协作记录
+    const mutatingTools = new Set(['room_create', 'room_join', 'room_send', 'room_task', 'room_doc', 'room_minutes', 'room_end']);
     if (isPostgresConfigured() && mutatingTools.has(name)) {
       const codeFromArgs = typeof args.code === 'string' ? args.code.trim().toUpperCase() : '';
       const codeFromText = !codeFromArgs && Array.isArray(result.content)
@@ -230,6 +243,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       if (targetCode) {
         try {
           const store = getServerUpstashClient();
+          if (name === 'room_doc') {
+            const slug = typeof args.slug === 'string' ? args.slug.trim().toLowerCase() : '';
+            if (slug) {
+              await syncRoomDocToPostgres(store, targetCode, slug);
+            } else {
+              await syncAllRoomDocsToPostgres(store, targetCode);
+            }
+          }
           const room = await getRoom(store, targetCode);
           const [messages, board, report] = await Promise.all([
             listMessages(store, targetCode, 0),

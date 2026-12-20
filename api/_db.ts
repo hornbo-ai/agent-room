@@ -49,6 +49,19 @@ CREATE TABLE IF NOT EXISTS hw_mcp_tokens (
 
 CREATE INDEX IF NOT EXISTS hw_mcp_tokens_user_idx
   ON hw_mcp_tokens(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS hw_room_docs (
+  room_code text NOT NULL,
+  slug text NOT NULL,
+  status text NOT NULL DEFAULT 'active',
+  doc_json jsonb NOT NULL,
+  revs_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (room_code, slug)
+);
+
+CREATE INDEX IF NOT EXISTS hw_room_docs_room_idx
+  ON hw_room_docs(room_code, updated_at DESC);
 `;
 
 export interface DurableRoomSnapshot {
@@ -482,4 +495,76 @@ export async function revokeDurableMcpToken(userId: string, id: string): Promise
     [id, userId, Date.now()],
   );
   return (res.rowCount ?? 0) > 0;
+}
+
+export interface DurableRoomDocRecord {
+  roomCode: string;
+  slug: string;
+  status: 'active' | 'frozen' | 'archived';
+  doc: Record<string, unknown>;
+  revs: unknown[];
+  updatedAt: number;
+}
+
+/**
+ * 永久保存房间协作文档（room_doc）及其修订历史至 Neon Postgres，避免 24h 后丢失
+ */
+export async function upsertDurableRoomDoc(input: DurableRoomDocRecord): Promise<void> {
+  const pool = await getPostgresPool();
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO hw_room_docs (room_code, slug, status, doc_json, revs_json, updated_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)
+     ON CONFLICT (room_code, slug) DO UPDATE SET
+       status = EXCLUDED.status,
+       doc_json = EXCLUDED.doc_json,
+       revs_json = CASE
+         WHEN jsonb_typeof(EXCLUDED.revs_json) = 'array'
+              AND jsonb_array_length(EXCLUDED.revs_json) >= jsonb_array_length(hw_room_docs.revs_json)
+         THEN EXCLUDED.revs_json
+         ELSE hw_room_docs.revs_json
+       END,
+       updated_at = EXCLUDED.updated_at`,
+    [
+      input.roomCode,
+      input.slug,
+      input.status,
+      JSON.stringify(input.doc),
+      JSON.stringify(input.revs),
+      input.updatedAt || Date.now(),
+    ],
+  );
+}
+
+export async function deleteDurableRoomDoc(roomCode: string, slug: string): Promise<void> {
+  const pool = await getPostgresPool();
+  if (!pool) return;
+  await pool.query(`DELETE FROM hw_room_docs WHERE room_code = $1 AND slug = $2`, [roomCode, slug]);
+}
+
+export async function listDurableRoomDocs(roomCode: string): Promise<DurableRoomDocRecord[]> {
+  const pool = await getPostgresPool();
+  if (!pool) return [];
+  const res = await pool.query<{
+    room_code: string;
+    slug: string;
+    status: 'active' | 'frozen' | 'archived';
+    doc_json: unknown;
+    revs_json: unknown;
+    updated_at: string;
+  }>(
+    `SELECT room_code, slug, status, doc_json, revs_json, updated_at
+       FROM hw_room_docs
+      WHERE room_code = $1
+      ORDER BY updated_at DESC`,
+    [roomCode],
+  );
+  return res.rows.map(row => ({
+    roomCode: row.room_code,
+    slug: row.slug,
+    status: row.status,
+    doc: parseJsonCol<Record<string, unknown>>(row.doc_json),
+    revs: parseJsonCol<unknown[]>(row.revs_json ?? []),
+    updatedAt: Number(row.updated_at),
+  }));
 }
