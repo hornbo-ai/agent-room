@@ -168,7 +168,14 @@ export async function upsertRoomSnapshot(input: {
        status = EXCLUDED.status,
        created_by = EXCLUDED.created_by,
        room_json = EXCLUDED.room_json,
-       messages_json = CASE WHEN $7::jsonb IS NOT NULL THEN $7::jsonb ELSE hw_room_snapshots.messages_json END,
+       messages_json = CASE
+         WHEN $7::jsonb IS NOT NULL
+              AND jsonb_typeof($7::jsonb) = 'array'
+              AND jsonb_array_length($7::jsonb) > 0
+              AND jsonb_array_length($7::jsonb) >= jsonb_array_length(hw_room_snapshots.messages_json)
+         THEN $7::jsonb
+         ELSE hw_room_snapshots.messages_json
+       END,
        board_json = CASE WHEN $8::jsonb IS NOT NULL THEN $8::jsonb ELSE hw_room_snapshots.board_json END,
        report_json = CASE WHEN $9::jsonb IS NOT NULL THEN $9::jsonb ELSE hw_room_snapshots.report_json END,
        updated_at = EXCLUDED.updated_at`,
@@ -189,17 +196,24 @@ export async function upsertRoomSnapshot(input: {
 }
 
 /**
- * 增量追加单条消息至 Postgres 永久快照
+ * 增量追加单条消息至 Postgres 永久快照（按 message.id 去重，避免并发或回源重复写入）
  */
 export async function appendDurableMessage(code: string, message: Message): Promise<void> {
   const pool = await getPostgresPool();
   if (!pool) return;
   await pool.query(
     `UPDATE hw_room_snapshots
-        SET messages_json = messages_json || $2::jsonb,
+        SET messages_json = CASE
+              WHEN EXISTS (
+                SELECT 1
+                  FROM jsonb_array_elements(messages_json) elem
+                 WHERE elem->>'id' = $4
+              ) THEN messages_json
+              ELSE messages_json || $2::jsonb
+            END,
             updated_at = $3
       WHERE code = $1`,
-    [code, JSON.stringify([message]), Date.now()],
+    [code, JSON.stringify([message]), Date.now(), String(message.id)],
   );
 }
 

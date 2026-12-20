@@ -7,7 +7,12 @@ import {
   updateDurableRoomPart,
   upsertRoomSnapshot,
 } from './_db.js';
-import { getServerUpstashClient, hydrateRoomFromPostgres } from './_store.js';
+import {
+  clearEmptyMessageCache,
+  getServerUpstashClient,
+  hydrateMessagesIfMissing,
+  hydrateRoomFromPostgres,
+} from './_store.js';
 
 /**
  * 允许前端 BFF 代理执行的 Redis 命令白名单（严格收敛到 @agent-room/upstash-client 实际使用的集合）
@@ -138,6 +143,7 @@ async function mirrorCommandsToPostgres(
         await upsertRoomSnapshot({ room, ownerUserId: userId });
       } else if (verb === 'RPUSH' && key.startsWith('room-msgs:') && typeof cmd[2] === 'string') {
         const code = key.slice('room-msgs:'.length);
+        clearEmptyMessageCache(code);
         for (let i = 2; i < cmd.length; i++) {
           if (typeof cmd[i] === 'string') {
             await appendDurableMessage(code, JSON.parse(cmd[i] as string) as Message);
@@ -195,14 +201,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       const cmd = validateRoomCommand(body.cmd);
       let result = await store.command(cmd);
 
-      // Phase 3A 过期自动回源：当 Redis 24h TTL 过期未命中 room: / room-report: 时从 Neon Postgres 恢复
-      if (result === null && cmd[0] === 'GET' && typeof cmd[1] === 'string' && isPostgresConfigured()) {
+      // Phase 3A 过期自动回源：当 Redis 24h TTL 过期未命中 room: / room-report: 或 room-msgs: 为空时从 Neon Postgres 恢复
+      if (cmd[0] === 'GET' && result === null && typeof cmd[1] === 'string' && isPostgresConfigured()) {
         if (cmd[1].startsWith('room:')) {
           const hydrated = await hydrateRoomFromPostgres(store, cmd[1].slice('room:'.length));
           if (hydrated) result = hydrated.roomRaw;
         } else if (cmd[1].startsWith('room-report:')) {
           const hydrated = await hydrateRoomFromPostgres(store, cmd[1].slice('room-report:'.length));
           if (hydrated) result = hydrated.reportRaw;
+        }
+      } else if (
+        cmd[0] === 'LRANGE'
+        && Array.isArray(result)
+        && result.length === 0
+        && typeof cmd[1] === 'string'
+        && cmd[1].startsWith('room-msgs:')
+        && isPostgresConfigured()
+      ) {
+        const restored = await hydrateMessagesIfMissing(store, cmd[1].slice('room-msgs:'.length));
+        if (restored > 0) {
+          result = await store.command(cmd);
         }
       }
 
@@ -216,7 +234,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         throw new AuthError(400, 'invalid_pipeline', 'Pipeline must contain between 1 and 64 commands.');
       }
       const cmds = body.cmds.map(validateRoomCommand);
-      const results = await store.pipeline(cmds);
+      let results = await store.pipeline(cmds);
+
+      // Phase 3A：listMessages() 通过 pipeline(['GET room-msg-count:X', 'LLEN room-msgs:X']) 轮询；
+      // 若 Redis 消息列表意外丢失但 Neon Postgres 仍有记录，自动回源并重读一次
+      if (isPostgresConfigured()) {
+        let shouldReread = false;
+        for (let i = 0; i < cmds.length; i++) {
+          const c = cmds[i]!;
+          if (c[0] === 'LLEN' && typeof c[1] === 'string' && c[1].startsWith('room-msgs:') && Number(results[i] ?? 0) === 0) {
+            const restored = await hydrateMessagesIfMissing(store, c[1].slice('room-msgs:'.length));
+            if (restored > 0) shouldReread = true;
+          }
+        }
+        if (shouldReread) {
+          results = await store.pipeline(cmds);
+        }
+      }
+
       await mirrorCommandsToPostgres(cmds, user.userId);
       res.status(200).json({ results });
       return;

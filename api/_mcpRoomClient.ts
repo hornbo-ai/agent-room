@@ -22,8 +22,8 @@
 
 import { generateCode } from '@agent-room/shared';
 import type { Message, Participant, Room, RoomReport } from '@agent-room/shared';
+import { getServerUpstashClient } from './_store.js';
 import {
-  createClient,
   createRoom as storeCreateRoom,
   createRoomReport as storeCreateRoomReport,
   endRoom as storeEndRoom,
@@ -160,7 +160,7 @@ export function createRemoteRoomClient(requestHost: string | undefined): RemoteR
       'not_configured',
     );
   }
-  const store = createClient({ url, token });
+  const store = getServerUpstashClient();
   return { store, post: (payload) => dispatchAction(store, payload) as never, siteUrl: siteUrlFor(requestHost) };
 }
 

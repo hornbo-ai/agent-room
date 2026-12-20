@@ -7,7 +7,7 @@ import { callTool, listTools, SERVER_INSTRUCTIONS, type McpProfile } from './_mc
 import { detectHarness } from './_mcpHarness.js';
 import { getRoom, getRoomReport, getTaskBoard, listMessages } from '@agent-room/upstash-client';
 import { isPostgresConfigured, upsertRoomSnapshot } from './_db.js';
-import { getServerUpstashClient } from './_store.js';
+import { getServerUpstashClient, hydrateMessagesIfMissing, hydrateRoomFromPostgres } from './_store.js';
 import { verifyPersonalMcpToken, type VerifiedMcpPrincipal } from './_tokens.js';
 
 // Hosted MCP endpoint (Streamable HTTP) — the zero-install way to connect an
@@ -198,6 +198,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       }
     }
 
+    // Phase 3A：MCP 工具操作前先确保 Redis 中已从 Neon Postgres 自动恢复（避免 24h 后 Agent 报 RoomNotFound 或读到空消息）
+    const preCode = typeof args.code === 'string' ? args.code.trim().toUpperCase() : '';
+    if (isPostgresConfigured() && /^[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(preCode)) {
+      try {
+        const store = getServerUpstashClient();
+        const [roomRaw, msgLen] = await store.pipeline<unknown>([
+          ['GET', `room:${preCode}`],
+          ['LLEN', `room-msgs:${preCode}`],
+        ]);
+        if (roomRaw === null) {
+          await hydrateRoomFromPostgres(store, preCode);
+        } else if (Number(msgLen ?? 0) === 0) {
+          await hydrateMessagesIfMissing(store, preCode);
+        }
+      } catch {
+        // 预热回源失败不阻断工具执行
+      }
+    }
+
     const result = await callTool(roomClient, profile, name, args, harnessFor());
 
     // Phase 3A：将 MCP 侧产生的房间/消息/任务/纪要变更同步快照至 Neon Postgres，避免 24h 后丢失 Agent 协作记录
@@ -220,7 +239,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           await upsertRoomSnapshot({
             room,
             ownerUserId: verifiedPrincipal?.userId,
-            messages,
+            // NOTE: 仅在 Redis 消息非空时传入 messages，防止空缓存意外覆盖 Postgres 永久历史
+            messages: messages.length > 0 ? messages : undefined,
             board,
             report,
           });
