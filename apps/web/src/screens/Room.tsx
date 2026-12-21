@@ -99,6 +99,22 @@ export function Room() {
   const firstSeq = firstMessageSeq(totalCount, messages.length);
   const lastSeq = lastMessageSeq(totalCount, messages.length);
   const [text, setText] = useState('');
+  // NOTE: 修复上游 `navigator.maxTouchPoints > 0` 误把带触屏/手写板/PWA 的 Windows 电脑判成手机导致回车失效的问题；
+  // 同时提供可持久化的发送快捷键切换（默认桌面端 Enter 发送，纯触屏手机端 Ctrl+Enter 发送）。
+  const [sendShortcut, setSendShortcut] = useState<'enter' | 'ctrl-enter'>(() => {
+    if (typeof window === 'undefined') return 'enter';
+    const saved = localStorage.getItem('helioward:sendShortcut');
+    if (saved === 'enter' || saved === 'ctrl-enter') return saved;
+    const isPhoneTouch = window.matchMedia?.('(pointer: coarse) and (hover: none)').matches ?? false;
+    return isPhoneTouch ? 'ctrl-enter' : 'enter';
+  });
+  const toggleSendShortcut = useCallback(() => {
+    setSendShortcut(prev => {
+      const next = prev === 'enter' ? 'ctrl-enter' : 'enter';
+      try { localStorage.setItem('helioward:sendShortcut', next); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [attachBusy, setAttachBusy] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -2399,12 +2415,13 @@ export function Room() {
                             return;
                           }
                         }
-                        // Desktop: Enter sends; Shift+Enter for new line.
-                        // Mobile touch: let Enter insert a newline so user can type freely without accidental send.
-                        const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-                        if (!isTouch && e.key === 'Enter' && !e.shiftKey && !composingIme) {
-                          e.preventDefault();
-                          send();
+                        // NOTE: 桌面端支持可切换的发送快捷键；Ctrl+Enter / Cmd+Enter 在两种模式下均可直接发送
+                        if (e.key === 'Enter' && !composingIme) {
+                          const hasMod = e.ctrlKey || e.metaKey;
+                          if (hasMod || (sendShortcut === 'enter' && !e.shiftKey && !e.altKey)) {
+                            e.preventDefault();
+                            send();
+                          }
                         }
                       }}
                       placeholder="Message the room — @ to mention"
@@ -2479,7 +2496,21 @@ export function Room() {
                     </button>
                   </div>
                 </div>
-                <div className="hidden sm:block px-1 text-[11px] text-ink-faint">Enter to send · Shift+Enter for a new line · @ to mention someone</div>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-ink-faint">
+                  <span className="hidden sm:inline">
+                    {sendShortcut === 'enter'
+                      ? 'Enter 发送 · Shift+Enter 换行 · @ 提及成员'
+                      : 'Ctrl+Enter 发送 · Enter 换行 · @ 提及成员'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleSendShortcut}
+                    title="切换发送快捷键（Enter 发送 / Ctrl+Enter 发送）"
+                    className="rounded px-1.5 py-0.5 text-[10px] font-medium text-ink-soft hover:bg-paper-2 hover:text-ink transition"
+                  >
+                    快捷键：{sendShortcut === 'enter' ? 'Enter = Send' : 'Ctrl+Enter = Send'}（点击切换）
+                  </button>
+                </div>
               </div>
             )}
             </div>
